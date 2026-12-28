@@ -1,0 +1,57 @@
+# Khazanix — Agent & Engineering Guide
+
+Local-first Personal & Family Finance mobile app built with **React Native + Expo (SDK 58, TypeScript) + `expo-sqlite`**, targeting **Android and iOS** from a single codebase (with optional Expo Web/PWA compatibility).
+
+## Setup & Common Commands
+```bash
+npm install               # Install dependencies
+npx expo start            # Start Metro dev server (scan QR in Expo Go)
+npx expo start --tunnel   # Use tunnel if phone & laptop are on different networks
+npm run typecheck         # TypeScript strict check (tsc --noEmit)
+npm run lint              # ESLint check (eslint .)
+npm run test              # Unit tests via tsx --test tests/*.test.ts
+npm run doctor            # Expo SDK / config compatibility check
+npm run export:web        # Verify optional Expo Web / PWA static bundle
+```
+
+## Folder Map
+- `App.tsx` — Root shell: `SafeAreaProvider`, `AppDataProvider`, biometric lock gate, 5-tab navigator.
+- `src/types/domain.ts` — Shared TypeScript domain interfaces & `SyncMetadata` contract.
+- `src/constants/theme.ts` — High-contrast dark theme palette, spacing, radii, typography.
+- `src/utils/id.ts` — Client-side UUID generator (`expo-crypto`).
+- `src/utils/finance.ts` — Pure currency (`₹` / `en-IN`), sinking-fund math, date advancement, dashboard rollups.
+- `src/utils/sync.ts` — LWW conflict resolution, delta sync filters, RFC 4180 CSV & JSON backup validator.
+- `src/db/schema.ts` — Versioned `expo-sqlite` DDL migrations (`PRAGMA user_version`).
+- `src/db/seedData.ts` — Base accounts/nested categories + realistic Indian household sample data (`is_sample = 1`).
+- `src/db/repository.ts` — Shared persistence interface (`KhazanixRepository`).
+- `src/db/sqliteRepository.ts` — Native iOS/Android `expo-sqlite` implementation (WAL, foreign keys, transactions, `kv-store` device prefs).
+- `src/db/webRepository.ts` — Expo Web/PWA `localStorage` fallback (selected via `src/db/index.web.ts`).
+- `src/services/` — Cross-platform backup (`expo-file-system` + `expo-sharing`), biometrics (`expo-local-authentication`), vault attachments (`expo-image-picker` + `expo-document-picker`), and env-only Supabase readiness checker.
+- `src/context/AppDataContext.tsx` — Reactive state store + household scope toggle (`combined` | `me` | `spouse`).
+- `src/components/` — `ScopeToggle`, `QuickAddModal`, `UiPrimitives`.
+- `src/screens/` — `DashboardScreen`, `TransactionsScreen`, `RenewalsScreen`, `VaultScreen`, `SettingsScreen`.
+- `supabase/migrations/001_init.sql` — Draft PostgreSQL schema + Row-Level Security (RLS) policies for Phase 2/3.
+- `docs/` — Product, architecture, schema, security, and ADR documentation.
+- `.agent/skills/` — Modular Google Antigravity skills for schema, sync, UI, and QA workflows.
+- `tests/` — Fast Node unit tests for pure business logic.
+
+## Core Invariants (Never Violate)
+1. **Sync-Ready Metadata on EVERY Domain Table:** `id` (client UUID via `expo-crypto`, never auto-increment integers), `household_id` (default `'local-household'`), `created_by` (`'me' | 'spouse'`), `updated_at` (ISO UTC), `is_deleted` (`0 | 1` soft-delete flag), `visibility` (`'shared' | 'private'`, default `'shared'`).
+2. **Soft Delete Only:** User records are archived with `is_deleted = 1` and a refreshed `updated_at` timestamp so deletions propagate in delta sync. Only demo rows marked `is_sample = 1` are purged by "Clear Sample Data".
+3. **Expo Go Compatibility (Phase 1):** Do not add libraries requiring custom native code / prebuild outside Expo Go's supported SDK modules.
+4. **Cross-Platform iOS & Android Rules:**
+   - Wrap tab screens in `SafeAreaView` from `react-native-safe-area-context` with `edges={['top']}` (respecting notches, Dynamic Island, and gesture bars).
+   - Wrap modal forms in `KeyboardAvoidingView` with `behavior={Platform.OS === 'ios' ? 'padding' : 'height'}`.
+   - Gate `expo-local-authentication` and `expo-sharing` behind availability checks and `Platform.OS` guards.
+   - Use `src/utils/alerts.ts` (`showMessage` / `confirmAction`) so confirmations also work on Expo Web.
+   - Use SDK 58 `expo-file-system` (`File`, `Directory`, `Paths`) rather than deprecated root string APIs.
+5. **Security & Privacy:** Never commit `.env`, `.env.local`, service role keys, real financial exports, or backups. Client code may only reference `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY`.
+
+## Agent Skills (`.agent/skills/`)
+- [`sqlite-schema-migration`](.agent/skills/sqlite-schema-migration/SKILL.md) — Safe local SQLite schema changes + parity with `docs/SCHEMA.md` and `supabase/migrations/`.
+- [`supabase-rls-sync`](.agent/skills/supabase-rls-sync/SKILL.md) — Delta sync (`updated_at > last_synced_at`), LWW conflict resolution, and RLS policy authoring.
+- [`expo-ui-screen`](.agent/skills/expo-ui-screen/SKILL.md) — Cross-platform iOS/Android screen conventions, dark UI tokens, INR formatting, and `+ Quick Add` UX.
+- [`qa-verify`](.agent/skills/qa-verify/SKILL.md) — Pre-commit checks: typecheck, lint, tests, `expo-doctor`, cross-platform audit, and secret leak scan.
+
+## Further Reading
+- [README.md](README.md) · [docs/PRD.md](docs/PRD.md) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/SCHEMA.md](docs/SCHEMA.md) · [docs/SECURITY_AND_PRIVACY.md](docs/SECURITY_AND_PRIVACY.md) · [ADR-001](docs/DECISIONS/ADR-001-local-first-expo-sqlite.md) · [llms.txt](llms.txt)

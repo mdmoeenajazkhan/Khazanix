@@ -1,1 +1,103 @@
-# Khazanix
+# Khazanix — Personal & Family Finance App
+
+A clean, **local-first** Personal & Family Finance mobile app built with **React Native + Expo (TypeScript) + `expo-sqlite`**, targeting **Android and iOS** from a single codebase (plus optional Expo Web / PWA support).
+
+- **Privacy first:** All Phase 1 data stays on your device inside SQLite (`khazanix.db`).
+- **Family ready:** Switch instantly between **Combined Household**, **Mine**, and **Spouse** views.
+- **Sync ready:** Every row uses client-generated UUIDs, `household_id`, `created_by`, `updated_at`, `is_deleted`, and `visibility` (`shared` / `private`) for a clean Phase 2/3 migration to Supabase + RLS.
+
+---
+
+## Quickstart
+
+```bash
+npm install
+npx expo start
+```
+
+Available verification commands:
+```bash
+npm run typecheck     # TypeScript strict verification
+npm run lint          # ESLint (eslint-config-expo)
+npm run test          # Unit tests (sinking-fund math, LWW sync, CSV/backup)
+npm run doctor        # Check Expo SDK & dependency health
+npm run export:web    # Optional static Web / PWA export
+```
+
+---
+
+## Expo Go Setup (Free on Android & iOS)
+
+You can test **Khazanix** immediately on real Android phones and iPhones with **no Mac** and **no paid developer account**:
+
+1. **Install Expo Go:**
+   - **Android:** Install *Expo Go* from the Google Play Store.
+   - **iOS (iPhone/iPad):** Install *Expo Go* from the Apple App Store.
+2. **Start the dev server on your computer:**
+   ```bash
+   npx expo start
+   ```
+3. **Connect on the same Wi-Fi network:**
+   - **Android:** Open Expo Go → tap **Scan QR code** → scan the terminal QR code.
+   - **iOS:** Open the iPhone **Camera** app → scan the QR code → tap the banner to open in Expo Go.
+4. **Different Wi-Fi / mobile hotspot / strict router?**
+   Start Metro with tunneling:
+   ```bash
+   npx expo start --tunnel
+   ```
+   (Accept installing `@expo/ngrok` if prompted.)
+
+> **Note:** Phase 1 uses only Expo Go–compatible modules (`expo-sqlite`, `expo-file-system`, `expo-sharing`, `expo-document-picker`, `expo-image-picker`, `expo-local-authentication`, `expo-crypto`, `react-native-safe-area-context`).
+
+---
+
+## Permanent Install Options
+
+### Android (Free Sideload `.apk` for Family Phones)
+`eas.json` includes a `preview` profile configured with `"buildType": "apk"`:
+```bash
+npm install -g eas-cli
+eas login
+eas build -p android --profile preview
+```
+EAS builds a downloadable `.apk` link you can share and install directly on family Android phones (enable "Install unknown apps" once).
+
+### iOS Options
+1. **Free Development:** Run via **Expo Go** (above) with zero cost and no Mac.
+2. **Free 7-Day Xcode Sideload (requires a Mac):** Connect your iPhone to Xcode with a free Apple ID to install a signed build that expires every 7 days.
+3. **Paid TestFlight (\$99/yr Apple Developer Program):** Run `eas build -p ios --profile preview` or `--profile production` and distribute to your spouse via TestFlight.
+4. **Expo Web PWA (Free, no expiry):** Run `npm run export:web`, host the static `dist/` folder privately, open it in Safari on iPhone, and tap **Share → Add to Home Screen**. (The web build uses a `localStorage` preview store automatically.)
+
+---
+
+## Backup & Restore Flow
+
+In **Settings → Backup & Export**:
+- **Export Backup (JSON):** Saves a complete sync-ready snapshot (`khazanix-backup-YYYY-MM-DD.json`) with UUIDs, `updated_at`, soft-delete flags, and all 7 tables via the native share sheet.
+- **Import Backup (JSON):** Picks a JSON backup file, validates every table and sync column strictly, and merges using **Last-Write-Wins (LWW)** rules—no duplicate records!
+- **Export Transactions (CSV):** Exports active ledger entries (`khazanix-transactions-YYYY-MM-DD.csv`) for Excel or Google Sheets.
+
+> Never commit exported JSON/CSV backups to git. `.gitignore` blocks `khazanix-backup-*.json`, `khazanix-transactions-*.csv`, `*.db`, `backups/`, and `exports/` automatically.
+
+---
+
+## Roadmap
+
+- **Phase 1 — Local-First MVP (Current `0.1.0`):**
+  Dashboard, Ledger (`+ Quick Add`, nested categories, trip tagging), Renewals & Sinking Funds, Receipts & Policy Vault, Biometric Lock placeholder, JSON/CSV Backup & Restore, Indian household sample data.
+- **Phase 2 — Family Cloud Sync (Supabase Free Tier):**
+  Auth sign-in for owner + spouse, delta sync (`updated_at > last_synced_at`), offline mutation queue, private vs. shared Row-Level Security policies (`supabase/migrations/001_init.sql`), and encrypted Supabase Storage for vault PDFs/photos.
+- **Phase 3 — Insights & Automation:**
+  Recurring reminders / local notifications, bank SMS/CSV statement parser (on-device), tax-saving 80C/80D/trip summary reports, budget envelopes, and end-to-end encrypted backup archives.
+
+---
+
+## Documentation Index
+- [AGENTS.md](AGENTS.md) — Engineering conventions & agent guardrails
+- [docs/PRD.md](docs/PRD.md) — Product requirements & acceptance criteria
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Local-first SQLite + sync design
+- [docs/SCHEMA.md](docs/SCHEMA.md) — Logical schema across SQLite & Postgres
+- [docs/SECURITY_AND_PRIVACY.md](docs/SECURITY_AND_PRIVACY.md) — Threat model, biometrics, `.env` hygiene
+- [docs/DECISIONS/ADR-001-local-first-expo-sqlite.md](docs/DECISIONS/ADR-001-local-first-expo-sqlite.md) — Architecture decision record
+- [CHANGELOG.md](CHANGELOG.md) — Release history
+- [llms.txt](llms.txt) — Compact AI index

@@ -1,0 +1,22 @@
+# Khazanix
+
+> Local-first Personal & Family Finance mobile app (React Native + Expo TypeScript + expo-sqlite) for Android, iOS, and optional Expo Web/PWA.
+
+## Core Entrypoints
+- [AGENTS.md](AGENTS.md): Setup commands, folder map, invariants, cross-platform rules, and agent skill index.
+- [README.md](README.md): Quickstart, Expo Go instructions (Android/iOS), APK/iOS install options, backup/restore flow, and roadmap.
+- [CHANGELOG.md](CHANGELOG.md): Version history starting at `0.1.0`.
+
+## Architecture & Product Docs
+- [docs/PRD.md](docs/PRD.md): Personas, MVP vs Phase 2/3 scope, and acceptance criteria.
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): Local-first `expo-sqlite` design, sync metadata, LWW conflict resolution, and Supabase migration path.
+- [docs/SCHEMA.md](docs/SCHEMA.md): Logical schema for all 7 domain tables and PostgreSQL parity notes.
+- [docs/SECURITY_AND_PRIVACY.md](docs/SECURITY_AND_PRIVACY.md): Threat model, `expo-local-authentication`, `.env` hygiene, and encrypted backup/receipt guidance.
+- [docs/DECISIONS/ADR-001-local-first-expo-sqlite.md](docs/DECISIONS/ADR-001-local-first-expo-sqlite.md): Why `expo-sqlite` + UUIDs + Supabase + Expo was chosen.
+- [supabase/migrations/001_init.sql](supabase/migrations/001_init.sql): Draft PostgreSQL schema and RLS policies.
+
+## Agent Skills (Google Antigravity)
+- [.agent/skills/sqlite-schema-migration/SKILL.md](.agent/skills/sqlite-schema-migration/SKILL.md): Adding/modifying `expo-sqlite` tables and keeping docs/Supabase in sync.
+- [.agent/skills/supabase-rls-sync/SKILL.md](.agent/skills/supabase-rls-sync/SKILL.md): Delta sync, offline queue, LWW merges, and RLS policy design.
+- [.agent/skills/expo-ui-screen/SKILL.md](.agent/skills/expo-ui-screen/SKILL.md): Cross-platform iOS/Android Expo screen conventions and INR UX.
+- [.agent/skills/qa-verify/SKILL.md](.agent/skills/qa-verify/SKILL.md): Typecheck, lint, test, `expo-doctor`, cross-platform, and secret-leak checklist.

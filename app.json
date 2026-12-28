@@ -1,0 +1,68 @@
+{
+  "expo": {
+    "name": "Khazanix",
+    "slug": "khazanix",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.innovatebits.householdfinance",
+      "infoPlist": {
+        "NSFaceIDUsageDescription": "Use Face ID to lock and unlock your private family finance data in Khazanix.",
+        "NSPhotoLibraryUsageDescription": "Allow Khazanix to attach receipt and insurance policy photos from your photo library.",
+        "NSCameraUsageDescription": "Allow Khazanix to scan paper receipts and insurance invoices with your camera."
+      }
+    },
+    "android": {
+      "package": "com.innovatebits.householdfinance",
+      "adaptiveIcon": {
+        "backgroundColor": "#0B1120",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "USE_BIOMETRIC",
+        "USE_FINGERPRINT"
+      ]
+    },
+    "web": {
+      "name": "Khazanix",
+      "shortName": "Khazanix",
+      "themeColor": "#0B1120",
+      "backgroundColor": "#0B1120",
+      "display": "standalone",
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro"
+    },
+    "plugins": [
+      "expo-sqlite",
+      "expo-sharing",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Use Face ID to lock and unlock your private family finance data in Khazanix."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow Khazanix to attach receipt and insurance policy photos from your photo library.",
+          "cameraPermission": "Allow Khazanix to scan paper receipts and insurance invoices with your camera."
+        }
+      ],
+      "expo-font",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#0B1120"
+        }
+      ]
+    ]
+  }
+}

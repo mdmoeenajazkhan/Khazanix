@@ -1,0 +1,15 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "noEmit": true
+  },
+  "include": [
+    "./**/*.ts",
+    "../src/types/**/*.ts",
+    "../src/utils/finance.ts",
+    "../src/utils/sync.ts",
+    "../src/db/seedData.ts"
+  ],
+  "exclude": []
+}

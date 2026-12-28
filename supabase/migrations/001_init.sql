@@ -1,0 +1,344 @@
+-- Khazanix Supabase Schema Draft (Phase 2/3 Cloud Sync Migration)
+-- Mirrors the local-first expo-sqlite schema in src/db/migrations.ts and docs/SCHEMA.md.
+-- Apply via Supabase CLI (`supabase db push`) when enabling cloud sync.
+-- IMPORTANT: Never bypass Row-Level Security (RLS) from client apps.
+
+create extension if not exists "pgcrypto";
+
+-- Enum-like checks kept as text constraints for simple cross-engine parity with SQLite.
+
+create table if not exists public.households (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null,
+  created_by text not null check (created_by in ('me', 'spouse')) default 'me',
+  updated_at timestamptz not null default now(),
+  is_deleted smallint not null default 0 check (is_deleted in (0, 1)),
+  visibility text not null default 'shared' check (visibility in ('shared', 'private')),
+  name text not null,
+  currency_code text not null default 'INR',
+  currency_symbol text not null default '₹',
+  owner_user_id uuid references auth.users(id) on delete set null
+);
+
+create table if not exists public.household_members (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households(id) on delete cascade,
+  created_by text not null check (created_by in ('me', 'spouse')) default 'me',
+  updated_at timestamptz not null default now(),
+  is_deleted smallint not null default 0 check (is_deleted in (0, 1)),
+  visibility text not null default 'shared' check (visibility in ('shared', 'private')),
+  member_key text not null check (member_key in ('me', 'spouse')),
+  display_name text not null,
+  role text not null check (role in ('owner', 'partner')) default 'partner',
+  auth_user_id uuid references auth.users(id) on delete set null,
+  unique (household_id, member_key)
+);
+
+create table if not exists public.accounts (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households(id) on delete cascade,
+  created_by text not null check (created_by in ('me', 'spouse')) default 'me',
+  updated_at timestamptz not null default now(),
+  is_deleted smallint not null default 0 check (is_deleted in (0, 1)),
+  visibility text not null default 'shared' check (visibility in ('shared', 'private')),
+  name text not null,
+  type text not null check (type in ('bank', 'credit_card', 'cash', 'upi')),
+  institution text,
+  opening_balance numeric(14, 2) not null default 0,
+  last4 text,
+  is_sample smallint not null default 0 check (is_sample in (0, 1))
+);
+
+create table if not exists public.categories (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households(id) on delete cascade,
+  created_by text not null check (created_by in ('me', 'spouse')) default 'me',
+  updated_at timestamptz not null default now(),
+  is_deleted smallint not null default 0 check (is_deleted in (0, 1)),
+  visibility text not null default 'shared' check (visibility in ('shared', 'private')),
+  name text not null,
+  parent_id uuid references public.categories(id) on delete set null,
+  kind text not null check (kind in ('income', 'expense')),
+  icon text not null default 'tag',
+  color text not null default '#38BDF8',
+  is_sample smallint not null default 0 check (is_sample in (0, 1))
+);
+
+create table if not exists public.transactions (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households(id) on delete cascade,
+  created_by text not null check (created_by in ('me', 'spouse')) default 'me',
+  updated_at timestamptz not null default now(),
+  is_deleted smallint not null default 0 check (is_deleted in (0, 1)),
+  visibility text not null default 'shared' check (visibility in ('shared', 'private')),
+  account_id uuid not null references public.accounts(id) on delete restrict,
+  category_id uuid not null references public.categories(id) on delete restrict,
+  type text not null check (type in ('income', 'expense')),
+  amount numeric(14, 2) not null check (amount > 0),
+  occurred_at date not null,
+  title text not null,
+  notes text,
+  trip_tag text,
+  renewal_id uuid,
+  is_sample smallint not null default 0 check (is_sample in (0, 1))
+);
+
+create table if not exists public.recurring_renewals (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households(id) on delete cascade,
+  created_by text not null check (created_by in ('me', 'spouse')) default 'me',
+  updated_at timestamptz not null default now(),
+  is_deleted smallint not null default 0 check (is_deleted in (0, 1)),
+  visibility text not null default 'shared' check (visibility in ('shared', 'private')),
+  title text not null,
+  category_id uuid not null references public.categories(id) on delete restrict,
+  account_id uuid references public.accounts(id) on delete set null,
+  amount numeric(14, 2) not null check (amount > 0),
+  frequency text not null check (frequency in ('monthly', 'quarterly', 'half_yearly', 'annual')),
+  next_due_date date not null,
+  auto_debit smallint not null default 0 check (auto_debit in (0, 1)),
+  provider text,
+  policy_number text,
+  notes text,
+  last_paid_at date,
+  is_sample smallint not null default 0 check (is_sample in (0, 1))
+);
+
+alter table public.transactions
+  add constraint fk_transactions_renewal
+  foreign key (renewal_id) references public.recurring_renewals(id) on delete set null;
+
+create table if not exists public.attachments (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households(id) on delete cascade,
+  created_by text not null check (created_by in ('me', 'spouse')) default 'me',
+  updated_at timestamptz not null default now(),
+  is_deleted smallint not null default 0 check (is_deleted in (0, 1)),
+  visibility text not null default 'shared' check (visibility in ('shared', 'private')),
+  title text not null,
+  attachment_type text not null check (attachment_type in ('receipt', 'policy', 'invoice', 'note')),
+  linked_entity_type text check (linked_entity_type in ('transaction', 'renewal')),
+  linked_entity_id uuid,
+  file_name text,
+  mime_type text,
+  local_file_uri text,
+  storage_path text, -- Populated in Phase 2/3 when uploaded to private Supabase Storage bucket
+  provider text,
+  policy_number text,
+  notes text,
+  is_sample smallint not null default 0 check (is_sample in (0, 1))
+);
+
+-- Indexes for delta sync (`updated_at > last_synced_at`) and UI filters
+create index if not exists idx_accounts_household_updated on public.accounts (household_id, updated_at);
+create index if not exists idx_categories_household_updated on public.categories (household_id, updated_at);
+create index if not exists idx_transactions_household_updated on public.transactions (household_id, updated_at);
+create index if not exists idx_transactions_household_date on public.transactions (household_id, occurred_at desc);
+create index if not exists idx_renewals_household_updated on public.recurring_renewals (household_id, updated_at);
+create index if not exists idx_renewals_household_due on public.recurring_renewals (household_id, next_due_date asc);
+create index if not exists idx_attachments_household_updated on public.attachments (household_id, updated_at);
+
+-- =============================================================================
+-- Helper Functions for Row-Level Security (RLS)
+-- =============================================================================
+
+create or replace function public.is_household_member(target_household_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.household_members hm
+    where hm.household_id = target_household_id
+      and hm.auth_user_id = auth.uid()
+      and hm.is_deleted = 0
+  );
+$$;
+
+create or replace function public.current_member_key(target_household_id uuid)
+returns text
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select hm.member_key
+  from public.household_members hm
+  where hm.household_id = target_household_id
+    and hm.auth_user_id = auth.uid()
+    and hm.is_deleted = 0
+  limit 1;
+$$;
+
+-- =============================================================================
+-- Enable RLS on ALL tables
+-- =============================================================================
+
+alter table public.households enable row level security;
+alter table public.household_members enable row level security;
+alter table public.accounts enable row level security;
+alter table public.categories enable row level security;
+alter table public.transactions enable row level security;
+alter table public.recurring_renewals enable row level security;
+alter table public.attachments enable row level security;
+
+-- Households: members can read; owner can update
+create policy "households_select_member"
+  on public.households for select
+  using (public.is_household_member(id) or owner_user_id = auth.uid());
+
+create policy "households_insert_owner"
+  on public.households for insert
+  with check (owner_user_id = auth.uid());
+
+create policy "households_update_owner"
+  on public.households for update
+  using (owner_user_id = auth.uid())
+  with check (owner_user_id = auth.uid());
+
+-- Household members: members can read all non-deleted members in their household
+create policy "household_members_select_member"
+  on public.household_members for select
+  using (public.is_household_member(household_id) or auth_user_id = auth.uid());
+
+create policy "household_members_insert_owner"
+  on public.household_members for insert
+  with check (
+    exists (
+      select 1 from public.households h
+      where h.id = household_id and h.owner_user_id = auth.uid()
+    )
+  );
+
+create policy "household_members_update_self_or_owner"
+  on public.household_members for update
+  using (
+    auth_user_id = auth.uid()
+    or exists (
+      select 1 from public.households h
+      where h.id = household_id and h.owner_user_id = auth.uid()
+    )
+  );
+
+-- Domain tables policy template:
+--   - SELECT: household members see `visibility = 'shared'`; `private` rows only to their creator (`created_by = current_member_key`)
+--   - INSERT: household members can insert rows tagged with their own `created_by`
+--   - UPDATE: household members can update `shared` rows or their own `private` rows (supports soft delete via `is_deleted = 1`)
+
+-- Accounts
+create policy "accounts_select_household"
+  on public.accounts for select
+  using (
+    public.is_household_member(household_id)
+    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+  );
+
+create policy "accounts_insert_member"
+  on public.accounts for insert
+  with check (
+    public.is_household_member(household_id)
+    and created_by = public.current_member_key(household_id)
+  );
+
+create policy "accounts_update_member"
+  on public.accounts for update
+  using (
+    public.is_household_member(household_id)
+    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+  )
+  with check (public.is_household_member(household_id));
+
+-- Categories
+create policy "categories_select_household"
+  on public.categories for select
+  using (
+    public.is_household_member(household_id)
+    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+  );
+
+create policy "categories_insert_member"
+  on public.categories for insert
+  with check (
+    public.is_household_member(household_id)
+    and created_by = public.current_member_key(household_id)
+  );
+
+create policy "categories_update_member"
+  on public.categories for update
+  using (
+    public.is_household_member(household_id)
+    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+  )
+  with check (public.is_household_member(household_id));
+
+-- Transactions
+create policy "transactions_select_household"
+  on public.transactions for select
+  using (
+    public.is_household_member(household_id)
+    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+  );
+
+create policy "transactions_insert_member"
+  on public.transactions for insert
+  with check (
+    public.is_household_member(household_id)
+    and created_by = public.current_member_key(household_id)
+  );
+
+create policy "transactions_update_member"
+  on public.transactions for update
+  using (
+    public.is_household_member(household_id)
+    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+  )
+  with check (public.is_household_member(household_id));
+
+-- Recurring renewals
+create policy "renewals_select_household"
+  on public.recurring_renewals for select
+  using (
+    public.is_household_member(household_id)
+    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+  );
+
+create policy "renewals_insert_member"
+  on public.recurring_renewals for insert
+  with check (
+    public.is_household_member(household_id)
+    and created_by = public.current_member_key(household_id)
+  );
+
+create policy "renewals_update_member"
+  on public.recurring_renewals for update
+  using (
+    public.is_household_member(household_id)
+    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+  )
+  with check (public.is_household_member(household_id));
+
+-- Attachments (receipts & policy vault metadata)
+create policy "attachments_select_household"
+  on public.attachments for select
+  using (
+    public.is_household_member(household_id)
+    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+  );
+
+create policy "attachments_insert_member"
+  on public.attachments for insert
+  with check (
+    public.is_household_member(household_id)
+    and created_by = public.current_member_key(household_id)
+  );
+
+create policy "attachments_update_member"
+  on public.attachments for update
+  using (
+    public.is_household_member(household_id)
+    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+  )
+  with check (public.is_household_member(household_id));

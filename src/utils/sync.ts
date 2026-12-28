@@ -1,0 +1,222 @@
+import {
+  DEFAULT_HOUSEHOLD_ID,
+  type Account,
+  type BackupPayload,
+  type Category,
+  type DatabaseSnapshot,
+  type MemberKey,
+  type SyncMetadata,
+  type Transaction,
+  type Visibility,
+} from '../types/domain';
+import { getCategoryDisplayName } from './finance';
+
+export const BACKUP_SCHEMA_VERSION = 1;
+
+export function nowIsoUtc(): string {
+  return new Date().toISOString();
+}
+
+export function createSyncMetadata(params: {
+  id: string;
+  household_id?: string;
+  created_by?: MemberKey;
+  visibility?: Visibility;
+  updated_at?: string;
+  is_deleted?: 0 | 1;
+}): SyncMetadata {
+  return {
+    id: params.id,
+    household_id: params.household_id ?? DEFAULT_HOUSEHOLD_ID,
+    created_by: params.created_by ?? 'me',
+    updated_at: params.updated_at ?? nowIsoUtc(),
+    is_deleted: params.is_deleted ?? 0,
+    visibility: params.visibility ?? 'shared',
+  };
+}
+
+/**
+ * Last-Write-Wins (LWW) conflict resolver for delta sync and backup imports.
+ * Prefers the record with the newer ISO UTC `updated_at`. On identical timestamps,
+ * prefers soft-delete (`is_deleted = 1`) so deletes are not accidentally resurrected.
+ */
+export function resolveLastWriteWins<T extends SyncMetadata>(local: T, remote: T): T {
+  const localTime = Date.parse(local.updated_at);
+  const remoteTime = Date.parse(remote.updated_at);
+
+  if (Number.isNaN(localTime) && !Number.isNaN(remoteTime)) return remote;
+  if (!Number.isNaN(localTime) && Number.isNaN(remoteTime)) return local;
+
+  if (remoteTime > localTime) return remote;
+  if (localTime > remoteTime) return local;
+
+  if (remote.is_deleted !== local.is_deleted) {
+    return remote.is_deleted === 1 ? remote : local;
+  }
+  return local;
+}
+
+/**
+ * Returns records modified strictly after `lastSyncedAt` (including soft deletes),
+ * suitable for delta sync pushes to Supabase.
+ */
+export function computeDeltaRecords<T extends SyncMetadata>(
+  records: T[],
+  lastSyncedAt: string | null
+): T[] {
+  if (!lastSyncedAt) {
+    return [...records];
+  }
+  const cursor = Date.parse(lastSyncedAt);
+  if (Number.isNaN(cursor)) {
+    return [...records];
+  }
+  return records.filter((record) => {
+    const updated = Date.parse(record.updated_at);
+    return !Number.isNaN(updated) && updated > cursor;
+  });
+}
+
+/**
+ * Merges an incoming batch of records into local records using LWW by UUID `id`.
+ */
+export function mergeRecordsLww<T extends SyncMetadata>(localRecords: T[], incomingRecords: T[]): T[] {
+  const map = new Map<string, T>();
+  for (const record of localRecords) {
+    map.set(record.id, record);
+  }
+  for (const incoming of incomingRecords) {
+    const existing = map.get(incoming.id);
+    map.set(incoming.id, existing ? resolveLastWriteWins(existing, incoming) : incoming);
+  }
+  return Array.from(map.values());
+}
+
+/**
+ * RFC 4180 CSV field escaping.
+ */
+export function escapeCsvCell(value: string | number | null | undefined): string {
+  const str = value == null ? '' : String(value);
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replaceAll('"', '""')}"`;
+  }
+  return str;
+}
+
+/**
+ * Serializes active transactions into a clean CSV export string.
+ */
+export function serializeTransactionsToCsv(
+  transactions: Transaction[],
+  accounts: Account[],
+  categories: Category[]
+): string {
+  const accountMap = new Map(accounts.map((a) => [a.id, a]));
+  const categoryMap = new Map(categories.map((c) => [c.id, c]));
+
+  const headers = [
+    'id',
+    'date',
+    'title',
+    'type',
+    'amount',
+    'category',
+    'account',
+    'trip_tag',
+    'member',
+    'visibility',
+    'notes',
+    'updated_at',
+  ];
+
+  const rows = transactions
+    .filter((tx) => tx.is_deleted === 0)
+    .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))
+    .map((tx) => [
+      tx.id,
+      tx.occurred_at,
+      tx.title,
+      tx.type,
+      tx.amount.toFixed(2),
+      getCategoryDisplayName(tx.category_id, categoryMap),
+      accountMap.get(tx.account_id)?.name ?? 'Unknown',
+      tx.trip_tag ?? '',
+      tx.created_by,
+      tx.visibility,
+      tx.notes ?? '',
+      tx.updated_at,
+    ]);
+
+  return [headers, ...rows]
+    .map((row) => row.map(escapeCsvCell).join(','))
+    .join('\n');
+}
+
+export function buildBackupPayload(
+  tables: DatabaseSnapshot,
+  appVersion = '0.1.0',
+  householdId = DEFAULT_HOUSEHOLD_ID
+): BackupPayload {
+  return {
+    schema_version: BACKUP_SCHEMA_VERSION,
+    app_version: appVersion,
+    exported_at: nowIsoUtc(),
+    household_id: householdId,
+    tables,
+  };
+}
+
+const REQUIRED_TABLE_KEYS: (keyof DatabaseSnapshot)[] = [
+  'households',
+  'household_members',
+  'accounts',
+  'categories',
+  'transactions',
+  'recurring_renewals',
+  'attachments',
+];
+
+function isRecordWithSyncMeta(item: unknown): item is SyncMetadata {
+  if (!item || typeof item !== 'object') return false;
+  const r = item as Record<string, unknown>;
+  return (
+    typeof r.id === 'string' &&
+    r.id.length > 0 &&
+    typeof r.household_id === 'string' &&
+    (r.created_by === 'me' || r.created_by === 'spouse') &&
+    typeof r.updated_at === 'string' &&
+    (r.is_deleted === 0 || r.is_deleted === 1) &&
+    (r.visibility === 'shared' || r.visibility === 'private')
+  );
+}
+
+/**
+ * Strictly validates a parsed JSON backup before importing into SQLite.
+ */
+export function validateBackupPayload(input: unknown): BackupPayload {
+  if (!input || typeof input !== 'object') {
+    throw new Error('Invalid backup file: expected a JSON object.');
+  }
+  const obj = input as Record<string, unknown>;
+  if (typeof obj.schema_version !== 'number') {
+    throw new Error('Invalid backup file: missing numeric schema_version.');
+  }
+  if (!obj.tables || typeof obj.tables !== 'object') {
+    throw new Error('Invalid backup file: missing tables object.');
+  }
+
+  const tables = obj.tables as Record<string, unknown>;
+  for (const key of REQUIRED_TABLE_KEYS) {
+    const arr = tables[key];
+    if (!Array.isArray(arr)) {
+      throw new Error(`Invalid backup file: missing array for table "${key}".`);
+    }
+    for (const row of arr) {
+      if (!isRecordWithSyncMeta(row)) {
+        throw new Error(`Invalid backup file: row in "${key}" is missing required sync metadata.`);
+      }
+    }
+  }
+
+  return obj as unknown as BackupPayload;
+}

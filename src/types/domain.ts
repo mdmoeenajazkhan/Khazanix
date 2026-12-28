@@ -1,0 +1,157 @@
+export type MemberKey = 'me' | 'spouse';
+export type Visibility = 'shared' | 'private';
+export type FilterScope = 'combined' | 'me' | 'spouse';
+
+export type AccountType = 'bank' | 'credit_card' | 'cash' | 'upi';
+export type CategoryKind = 'income' | 'expense';
+export type TransactionType = 'income' | 'expense';
+export type RenewalFrequency = 'monthly' | 'quarterly' | 'half_yearly' | 'annual';
+export type AttachmentType = 'receipt' | 'policy' | 'invoice' | 'note';
+export type LinkedEntityType = 'transaction' | 'renewal';
+
+/**
+ * Sync-ready metadata present on EVERY record in EVERY domain table.
+ * Matches docs/SCHEMA.md and supabase/migrations/001_init.sql.
+ */
+export interface SyncMetadata {
+  id: string; // Client-generated UUID (never auto-increment integers)
+  household_id: string; // Default 'local-household' in Phase 1
+  created_by: MemberKey; // 'me' | 'spouse'
+  updated_at: string; // ISO UTC timestamp
+  is_deleted: 0 | 1; // Soft-delete flag (0 = active, 1 = deleted)
+  visibility: Visibility; // 'shared' | 'private'
+}
+
+export interface Household extends SyncMetadata {
+  name: string;
+  currency_code: string;
+  currency_symbol: string;
+}
+
+export interface HouseholdMember extends SyncMetadata {
+  member_key: MemberKey;
+  display_name: string;
+  role: 'owner' | 'partner';
+}
+
+export interface Account extends SyncMetadata {
+  name: string;
+  type: AccountType;
+  institution: string | null;
+  opening_balance: number;
+  last4: string | null;
+  is_sample: 0 | 1;
+}
+
+export interface Category extends SyncMetadata {
+  name: string;
+  parent_id: string | null;
+  kind: CategoryKind;
+  icon: string;
+  color: string;
+  is_sample: 0 | 1;
+}
+
+export interface Transaction extends SyncMetadata {
+  account_id: string;
+  category_id: string;
+  type: TransactionType;
+  amount: number;
+  occurred_at: string; // YYYY-MM-DD
+  title: string;
+  notes: string | null;
+  trip_tag: string | null;
+  renewal_id: string | null;
+  is_sample: 0 | 1;
+}
+
+export interface RecurringRenewal extends SyncMetadata {
+  title: string;
+  category_id: string;
+  account_id: string | null;
+  amount: number;
+  frequency: RenewalFrequency;
+  next_due_date: string; // YYYY-MM-DD
+  auto_debit: 0 | 1;
+  provider: string | null;
+  policy_number: string | null;
+  notes: string | null;
+  last_paid_at: string | null;
+  is_sample: 0 | 1;
+}
+
+export interface Attachment extends SyncMetadata {
+  title: string;
+  attachment_type: AttachmentType;
+  linked_entity_type: LinkedEntityType | null;
+  linked_entity_id: string | null;
+  file_name: string | null;
+  mime_type: string | null;
+  local_file_uri: string | null;
+  provider: string | null;
+  policy_number: string | null;
+  notes: string | null;
+  is_sample: 0 | 1;
+}
+
+/** Device-only preferences (stored locally in KV store, never synced as financial rows). */
+export interface DevicePreferences {
+  last_used_account_id: string | null;
+  active_member_key: MemberKey;
+  biometric_lock_enabled: boolean;
+  has_initialized_seed: boolean;
+}
+
+export interface DatabaseSnapshot {
+  households: Household[];
+  household_members: HouseholdMember[];
+  accounts: Account[];
+  categories: Category[];
+  transactions: Transaction[];
+  recurring_renewals: RecurringRenewal[];
+  attachments: Attachment[];
+}
+
+export interface BackupPayload {
+  schema_version: number;
+  app_version: string;
+  exported_at: string;
+  household_id: string;
+  tables: DatabaseSnapshot;
+}
+
+export interface CurrencyOption {
+  code: string;
+  symbol: string;
+  label: string;
+  locale: string;
+}
+
+export interface CategoryBreakdownItem {
+  categoryId: string;
+  categoryName: string;
+  color: string;
+  icon: string;
+  amount: number;
+  percentage: number;
+}
+
+export interface DashboardMetrics {
+  totalIncome: number;
+  totalExpenses: number;
+  netCashFlow: number;
+  monthlyReserveNeeded: number;
+  categoryBreakdown: CategoryBreakdownItem[];
+  upcomingRenewals60d: RecurringRenewal[];
+  upcomingRenewalsTotal60d: number;
+}
+
+export const DEFAULT_HOUSEHOLD_ID = 'local-household';
+
+export const CURRENCY_OPTIONS: CurrencyOption[] = [
+  { code: 'INR', symbol: '₹', label: 'Indian Rupee (INR)', locale: 'en-IN' },
+  { code: 'USD', symbol: '$', label: 'US Dollar (USD)', locale: 'en-US' },
+  { code: 'EUR', symbol: '€', label: 'Euro (EUR)', locale: 'en-IE' },
+  { code: 'GBP', symbol: '£', label: 'British Pound (GBP)', locale: 'en-GB' },
+  { code: 'AED', symbol: 'د.إ', label: 'UAE Dirham (AED)', locale: 'en-AE' },
+];

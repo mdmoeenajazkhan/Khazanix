@@ -1,0 +1,811 @@
+import * as SQLite from 'expo-sqlite';
+import Storage from 'expo-sqlite/kv-store';
+
+import {
+  DEFAULT_HOUSEHOLD_ID,
+  type Account,
+  type Attachment,
+  type BackupPayload,
+  type Category,
+  type DatabaseSnapshot,
+  type DevicePreferences,
+  type Household,
+  type HouseholdMember,
+  type MemberKey,
+  type RecurringRenewal,
+  type Transaction,
+} from '../types/domain';
+import { advanceRenewalDueDate } from '../utils/finance';
+import { generateId } from '../utils/id';
+import { createSyncMetadata, nowIsoUtc, resolveLastWriteWins } from '../utils/sync';
+import type {
+  CreateAccountInput,
+  CreateAttachmentInput,
+  CreateRenewalInput,
+  CreateTransactionInput,
+  KhazanixRepository,
+  MarkRenewalPaidOptions,
+} from './repository';
+import { MIGRATIONS } from './schema';
+import { BASE_IDS, buildBaseCatalog, buildSampleData } from './seedData';
+
+const DB_NAME = 'khazanix.db';
+const PREFS_KEY = 'khazanix.device_prefs.v1';
+
+const DEFAULT_PREFS: DevicePreferences = {
+  last_used_account_id: BASE_IDS.accBank,
+  active_member_key: 'me',
+  biometric_lock_enabled: false,
+  has_initialized_seed: false,
+};
+
+export class SqliteKhazanixRepository implements KhazanixRepository {
+  private db: SQLite.SQLiteDatabase | null = null;
+  private initPromise: Promise<void> | null = null;
+
+  private async getDb(): Promise<SQLite.SQLiteDatabase> {
+    if (!this.db) {
+      await this.initialize();
+    }
+    if (!this.db) {
+      throw new Error('SQLite database failed to initialize.');
+    }
+    return this.db;
+  }
+
+  async initialize(): Promise<void> {
+    if (this.db) return;
+    if (this.initPromise) return this.initPromise;
+
+    this.initPromise = (async () => {
+      const db = await SQLite.openDatabaseAsync(DB_NAME);
+      await db.execAsync('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+      await this.runMigrations(db);
+      this.db = db;
+
+      await this.ensureBaseCatalog(db);
+
+      const prefs = await this.getPreferences();
+      if (!prefs.has_initialized_seed) {
+        const txCount = await db.getFirstAsync<{ count: number }>(
+          'SELECT COUNT(*) as count FROM transactions'
+        );
+        if ((txCount?.count ?? 0) === 0) {
+          await this.loadSampleDataInternal(db);
+        }
+        await this.updatePreferences({ has_initialized_seed: true });
+      }
+    })();
+
+    try {
+      await this.initPromise;
+    } catch (error) {
+      this.initPromise = null;
+      throw error;
+    }
+  }
+
+  private async runMigrations(db: SQLite.SQLiteDatabase): Promise<void> {
+    const versionRow = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
+    let currentVersion = versionRow?.user_version ?? 0;
+
+    for (const migration of MIGRATIONS) {
+      if (migration.version > currentVersion) {
+        await db.withExclusiveTransactionAsync(async (txn) => {
+          await txn.execAsync(migration.sql);
+          await txn.execAsync(`PRAGMA user_version = ${migration.version};`);
+        });
+        currentVersion = migration.version;
+      }
+    }
+  }
+
+  private async ensureBaseCatalog(db: SQLite.SQLiteDatabase): Promise<void> {
+    const countRow = await db.getFirstAsync<{ count: number }>(
+      'SELECT COUNT(*) as count FROM households'
+    );
+    if ((countRow?.count ?? 0) > 0) return;
+
+    const catalog = buildBaseCatalog();
+    await db.withExclusiveTransactionAsync(async (txn) => {
+      for (const h of catalog.households) {
+        await txn.runAsync(
+          `INSERT OR IGNORE INTO households (
+            id, household_id, created_by, updated_at, is_deleted, visibility,
+            name, currency_code, currency_symbol
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            h.id,
+            h.household_id,
+            h.created_by,
+            h.updated_at,
+            h.is_deleted,
+            h.visibility,
+            h.name,
+            h.currency_code,
+            h.currency_symbol,
+          ]
+        );
+      }
+
+      for (const m of catalog.household_members) {
+        await txn.runAsync(
+          `INSERT OR IGNORE INTO household_members (
+            id, household_id, created_by, updated_at, is_deleted, visibility,
+            member_key, display_name, role
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            m.id,
+            m.household_id,
+            m.created_by,
+            m.updated_at,
+            m.is_deleted,
+            m.visibility,
+            m.member_key,
+            m.display_name,
+            m.role,
+          ]
+        );
+      }
+
+      for (const a of catalog.accounts) {
+        await txn.runAsync(
+          `INSERT OR IGNORE INTO accounts (
+            id, household_id, created_by, updated_at, is_deleted, visibility,
+            name, type, institution, opening_balance, last4, is_sample
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            a.id,
+            a.household_id,
+            a.created_by,
+            a.updated_at,
+            a.is_deleted,
+            a.visibility,
+            a.name,
+            a.type,
+            a.institution,
+            a.opening_balance,
+            a.last4,
+            a.is_sample,
+          ]
+        );
+      }
+
+      for (const c of catalog.categories) {
+        await txn.runAsync(
+          `INSERT OR IGNORE INTO categories (
+            id, household_id, created_by, updated_at, is_deleted, visibility,
+            name, parent_id, kind, icon, color, is_sample
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            c.id,
+            c.household_id,
+            c.created_by,
+            c.updated_at,
+            c.is_deleted,
+            c.visibility,
+            c.name,
+            c.parent_id,
+            c.kind,
+            c.icon,
+            c.color,
+            c.is_sample,
+          ]
+        );
+      }
+    });
+  }
+
+  async getSnapshot(): Promise<DatabaseSnapshot> {
+    const db = await this.getDb();
+    const [
+      households,
+      household_members,
+      accounts,
+      categories,
+      transactions,
+      recurring_renewals,
+      attachments,
+    ] = await Promise.all([
+      db.getAllAsync<Household>('SELECT * FROM households'),
+      db.getAllAsync<HouseholdMember>('SELECT * FROM household_members'),
+      db.getAllAsync<Account>('SELECT * FROM accounts ORDER BY name ASC'),
+      db.getAllAsync<Category>('SELECT * FROM categories ORDER BY kind ASC, name ASC'),
+      db.getAllAsync<Transaction>(
+        'SELECT * FROM transactions ORDER BY occurred_at DESC, updated_at DESC'
+      ),
+      db.getAllAsync<RecurringRenewal>(
+        'SELECT * FROM recurring_renewals ORDER BY next_due_date ASC'
+      ),
+      db.getAllAsync<Attachment>('SELECT * FROM attachments ORDER BY updated_at DESC'),
+    ]);
+
+    return {
+      households,
+      household_members,
+      accounts,
+      categories,
+      transactions,
+      recurring_renewals,
+      attachments,
+    };
+  }
+
+  async getPreferences(): Promise<DevicePreferences> {
+    try {
+      const raw = await Storage.getItemAsync(PREFS_KEY);
+      if (!raw) return { ...DEFAULT_PREFS };
+      const parsed = JSON.parse(raw) as Partial<DevicePreferences>;
+      return { ...DEFAULT_PREFS, ...parsed };
+    } catch {
+      return { ...DEFAULT_PREFS };
+    }
+  }
+
+  async updatePreferences(patch: Partial<DevicePreferences>): Promise<DevicePreferences> {
+    const current = await this.getPreferences();
+    const next: DevicePreferences = { ...current, ...patch };
+    await Storage.setItemAsync(PREFS_KEY, JSON.stringify(next));
+    return next;
+  }
+
+  async updateHousehold(patch: {
+    name?: string;
+    currency_code?: string;
+    currency_symbol?: string;
+  }): Promise<void> {
+    const db = await this.getDb();
+    const existing = await db.getFirstAsync<Household>(
+      'SELECT * FROM households WHERE id = ? LIMIT 1',
+      [DEFAULT_HOUSEHOLD_ID]
+    );
+    if (!existing) return;
+
+    await db.runAsync(
+      `UPDATE households
+       SET name = ?, currency_code = ?, currency_symbol = ?, updated_at = ?
+       WHERE id = ?`,
+      [
+        patch.name?.trim() || existing.name,
+        patch.currency_code ?? existing.currency_code,
+        patch.currency_symbol ?? existing.currency_symbol,
+        nowIsoUtc(),
+        existing.id,
+      ]
+    );
+  }
+
+  async updateMemberName(memberKey: MemberKey, displayName: string): Promise<void> {
+    const db = await this.getDb();
+    const trimmed = displayName.trim();
+    if (!trimmed) return;
+    await db.runAsync(
+      `UPDATE household_members
+       SET display_name = ?, updated_at = ?
+       WHERE household_id = ? AND member_key = ?`,
+      [trimmed, nowIsoUtc(), DEFAULT_HOUSEHOLD_ID, memberKey]
+    );
+  }
+
+  async createAccount(input: CreateAccountInput): Promise<Account> {
+    const db = await this.getDb();
+    const record: Account = {
+      ...createSyncMetadata({
+        id: generateId(),
+        created_by: input.created_by,
+        visibility: input.visibility ?? 'shared',
+      }),
+      name: input.name.trim(),
+      type: input.type,
+      institution: input.institution?.trim() || null,
+      opening_balance: input.opening_balance ?? 0,
+      last4: input.last4?.trim() || null,
+      is_sample: 0,
+    };
+
+    await db.runAsync(
+      `INSERT INTO accounts (
+        id, household_id, created_by, updated_at, is_deleted, visibility,
+        name, type, institution, opening_balance, last4, is_sample
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        record.id,
+        record.household_id,
+        record.created_by,
+        record.updated_at,
+        record.is_deleted,
+        record.visibility,
+        record.name,
+        record.type,
+        record.institution,
+        record.opening_balance,
+        record.last4,
+        record.is_sample,
+      ]
+    );
+    return record;
+  }
+
+  async createTransaction(input: CreateTransactionInput): Promise<Transaction> {
+    const db = await this.getDb();
+    const record: Transaction = {
+      ...createSyncMetadata({
+        id: generateId(),
+        created_by: input.created_by,
+        visibility: input.visibility ?? 'shared',
+      }),
+      account_id: input.account_id,
+      category_id: input.category_id,
+      type: input.type,
+      amount: Math.abs(input.amount),
+      occurred_at: input.occurred_at,
+      title: input.title.trim(),
+      notes: input.notes?.trim() || null,
+      trip_tag: input.trip_tag?.trim() || null,
+      renewal_id: input.renewal_id ?? null,
+      is_sample: 0,
+    };
+
+    await db.runAsync(
+      `INSERT INTO transactions (
+        id, household_id, created_by, updated_at, is_deleted, visibility,
+        account_id, category_id, type, amount, occurred_at, title, notes,
+        trip_tag, renewal_id, is_sample
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        record.id,
+        record.household_id,
+        record.created_by,
+        record.updated_at,
+        record.is_deleted,
+        record.visibility,
+        record.account_id,
+        record.category_id,
+        record.type,
+        record.amount,
+        record.occurred_at,
+        record.title,
+        record.notes,
+        record.trip_tag,
+        record.renewal_id,
+        record.is_sample,
+      ]
+    );
+
+    await this.updatePreferences({ last_used_account_id: record.account_id });
+    return record;
+  }
+
+  async softDeleteTransaction(id: string): Promise<void> {
+    const db = await this.getDb();
+    await db.runAsync('UPDATE transactions SET is_deleted = 1, updated_at = ? WHERE id = ?', [
+      nowIsoUtc(),
+      id,
+    ]);
+  }
+
+  async createRenewal(input: CreateRenewalInput): Promise<RecurringRenewal> {
+    const db = await this.getDb();
+    const record: RecurringRenewal = {
+      ...createSyncMetadata({
+        id: generateId(),
+        created_by: input.created_by,
+        visibility: input.visibility ?? 'shared',
+      }),
+      title: input.title.trim(),
+      category_id: input.category_id,
+      account_id: input.account_id ?? null,
+      amount: Math.abs(input.amount),
+      frequency: input.frequency,
+      next_due_date: input.next_due_date,
+      auto_debit: input.auto_debit ? 1 : 0,
+      provider: input.provider?.trim() || null,
+      policy_number: input.policy_number?.trim() || null,
+      notes: input.notes?.trim() || null,
+      last_paid_at: null,
+      is_sample: 0,
+    };
+
+    await db.runAsync(
+      `INSERT INTO recurring_renewals (
+        id, household_id, created_by, updated_at, is_deleted, visibility,
+        title, category_id, account_id, amount, frequency, next_due_date,
+        auto_debit, provider, policy_number, notes, last_paid_at, is_sample
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        record.id,
+        record.household_id,
+        record.created_by,
+        record.updated_at,
+        record.is_deleted,
+        record.visibility,
+        record.title,
+        record.category_id,
+        record.account_id,
+        record.amount,
+        record.frequency,
+        record.next_due_date,
+        record.auto_debit,
+        record.provider,
+        record.policy_number,
+        record.notes,
+        record.last_paid_at,
+        record.is_sample,
+      ]
+    );
+    return record;
+  }
+
+  async markRenewalPaid(options: MarkRenewalPaidOptions): Promise<void> {
+    const db = await this.getDb();
+    const renewal = await db.getFirstAsync<RecurringRenewal>(
+      'SELECT * FROM recurring_renewals WHERE id = ? LIMIT 1',
+      [options.renewalId]
+    );
+    if (!renewal) {
+      throw new Error('Renewal not found.');
+    }
+
+    const ts = nowIsoUtc();
+    const nextDueDate = advanceRenewalDueDate(renewal.next_due_date, renewal.frequency);
+
+    await db.withExclusiveTransactionAsync(async (txn) => {
+      await txn.runAsync(
+        `UPDATE recurring_renewals
+         SET last_paid_at = ?, next_due_date = ?, updated_at = ?
+         WHERE id = ?`,
+        [options.paidDate, nextDueDate, ts, renewal.id]
+      );
+
+      if (options.createTransaction) {
+        const accountId = options.accountId ?? renewal.account_id ?? BASE_IDS.accBank;
+        const txId = generateId();
+        await txn.runAsync(
+          `INSERT INTO transactions (
+            id, household_id, created_by, updated_at, is_deleted, visibility,
+            account_id, category_id, type, amount, occurred_at, title, notes,
+            trip_tag, renewal_id, is_sample
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            txId,
+            DEFAULT_HOUSEHOLD_ID,
+            options.createdBy,
+            ts,
+            0,
+            renewal.visibility,
+            accountId,
+            renewal.category_id,
+            'expense',
+            renewal.amount,
+            options.paidDate,
+            `${renewal.title} (Renewal)`,
+            renewal.policy_number ? `Policy/Ref: ${renewal.policy_number}` : renewal.notes,
+            null,
+            renewal.id,
+            0,
+          ]
+        );
+      }
+    });
+  }
+
+  async softDeleteRenewal(id: string): Promise<void> {
+    const db = await this.getDb();
+    await db.runAsync('UPDATE recurring_renewals SET is_deleted = 1, updated_at = ? WHERE id = ?', [
+      nowIsoUtc(),
+      id,
+    ]);
+  }
+
+  async createAttachment(input: CreateAttachmentInput): Promise<Attachment> {
+    const db = await this.getDb();
+    const record: Attachment = {
+      ...createSyncMetadata({
+        id: generateId(),
+        created_by: input.created_by,
+        visibility: input.visibility ?? 'shared',
+      }),
+      title: input.title.trim(),
+      attachment_type: input.attachment_type,
+      linked_entity_type: input.linked_entity_type ?? null,
+      linked_entity_id: input.linked_entity_id ?? null,
+      file_name: input.file_name?.trim() || null,
+      mime_type: input.mime_type?.trim() || null,
+      local_file_uri: input.local_file_uri ?? null,
+      provider: input.provider?.trim() || null,
+      policy_number: input.policy_number?.trim() || null,
+      notes: input.notes?.trim() || null,
+      is_sample: 0,
+    };
+
+    await db.runAsync(
+      `INSERT INTO attachments (
+        id, household_id, created_by, updated_at, is_deleted, visibility,
+        title, attachment_type, linked_entity_type, linked_entity_id,
+        file_name, mime_type, local_file_uri, provider, policy_number, notes, is_sample
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        record.id,
+        record.household_id,
+        record.created_by,
+        record.updated_at,
+        record.is_deleted,
+        record.visibility,
+        record.title,
+        record.attachment_type,
+        record.linked_entity_type,
+        record.linked_entity_id,
+        record.file_name,
+        record.mime_type,
+        record.local_file_uri,
+        record.provider,
+        record.policy_number,
+        record.notes,
+        record.is_sample,
+      ]
+    );
+    return record;
+  }
+
+  async softDeleteAttachment(id: string): Promise<void> {
+    const db = await this.getDb();
+    await db.runAsync('UPDATE attachments SET is_deleted = 1, updated_at = ? WHERE id = ?', [
+      nowIsoUtc(),
+      id,
+    ]);
+  }
+
+  private async loadSampleDataInternal(db: SQLite.SQLiteDatabase): Promise<void> {
+    await this.ensureBaseCatalog(db);
+    const sample = buildSampleData();
+
+    await db.withExclusiveTransactionAsync(async (txn) => {
+      for (const r of sample.recurring_renewals) {
+        await txn.runAsync(
+          `INSERT OR REPLACE INTO recurring_renewals (
+            id, household_id, created_by, updated_at, is_deleted, visibility,
+            title, category_id, account_id, amount, frequency, next_due_date,
+            auto_debit, provider, policy_number, notes, last_paid_at, is_sample
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            r.id,
+            r.household_id,
+            r.created_by,
+            r.updated_at,
+            r.is_deleted,
+            r.visibility,
+            r.title,
+            r.category_id,
+            r.account_id,
+            r.amount,
+            r.frequency,
+            r.next_due_date,
+            r.auto_debit,
+            r.provider,
+            r.policy_number,
+            r.notes,
+            r.last_paid_at,
+            r.is_sample,
+          ]
+        );
+      }
+
+      for (const tx of sample.transactions) {
+        await txn.runAsync(
+          `INSERT OR REPLACE INTO transactions (
+            id, household_id, created_by, updated_at, is_deleted, visibility,
+            account_id, category_id, type, amount, occurred_at, title, notes,
+            trip_tag, renewal_id, is_sample
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            tx.id,
+            tx.household_id,
+            tx.created_by,
+            tx.updated_at,
+            tx.is_deleted,
+            tx.visibility,
+            tx.account_id,
+            tx.category_id,
+            tx.type,
+            tx.amount,
+            tx.occurred_at,
+            tx.title,
+            tx.notes,
+            tx.trip_tag,
+            tx.renewal_id,
+            tx.is_sample,
+          ]
+        );
+      }
+
+      for (const att of sample.attachments) {
+        await txn.runAsync(
+          `INSERT OR REPLACE INTO attachments (
+            id, household_id, created_by, updated_at, is_deleted, visibility,
+            title, attachment_type, linked_entity_type, linked_entity_id,
+            file_name, mime_type, local_file_uri, provider, policy_number, notes, is_sample
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            att.id,
+            att.household_id,
+            att.created_by,
+            att.updated_at,
+            att.is_deleted,
+            att.visibility,
+            att.title,
+            att.attachment_type,
+            att.linked_entity_type,
+            att.linked_entity_id,
+            att.file_name,
+            att.mime_type,
+            att.local_file_uri,
+            att.provider,
+            att.policy_number,
+            att.notes,
+            att.is_sample,
+          ]
+        );
+      }
+    });
+  }
+
+  async loadSampleData(): Promise<void> {
+    const db = await this.getDb();
+    await this.loadSampleDataInternal(db);
+  }
+
+  async clearSampleData(): Promise<void> {
+    const db = await this.getDb();
+    await db.withExclusiveTransactionAsync(async (txn) => {
+      // Remove demo records only; preserve household profile, accounts, and nested category tree.
+      await txn.runAsync('DELETE FROM attachments WHERE is_sample = 1');
+      await txn.runAsync('DELETE FROM transactions WHERE is_sample = 1');
+      await txn.runAsync('DELETE FROM recurring_renewals WHERE is_sample = 1');
+    });
+  }
+
+  async importBackup(payload: BackupPayload): Promise<{ mergedCount: number }> {
+    const db = await this.getDb();
+    const current = await this.getSnapshot();
+    let mergedCount = 0;
+
+    const pickWinner = <T extends { id: string; updated_at: string; is_deleted: 0 | 1; household_id: string; created_by: MemberKey; visibility: 'shared' | 'private' }>(
+      localArr: T[],
+      incomingArr: T[]
+    ): T[] => {
+      const localMap = new Map(localArr.map((row) => [row.id, row]));
+      const winners: T[] = [];
+      for (const incoming of incomingArr) {
+        const existing = localMap.get(incoming.id);
+        const winner = existing ? resolveLastWriteWins(existing, incoming) : incoming;
+        if (winner === incoming) {
+          winners.push(winner);
+        }
+      }
+      return winners;
+    };
+
+    const households = pickWinner(current.households, payload.tables.households);
+    const members = pickWinner(current.household_members, payload.tables.household_members);
+    const accounts = pickWinner(current.accounts, payload.tables.accounts);
+    const categories = pickWinner(current.categories, payload.tables.categories);
+    const renewals = pickWinner(current.recurring_renewals, payload.tables.recurring_renewals);
+    const transactions = pickWinner(current.transactions, payload.tables.transactions);
+    const attachments = pickWinner(current.attachments, payload.tables.attachments);
+
+    await db.withExclusiveTransactionAsync(async (txn) => {
+      for (const h of households) {
+        await txn.runAsync(
+          `INSERT OR REPLACE INTO households (
+            id, household_id, created_by, updated_at, is_deleted, visibility,
+            name, currency_code, currency_symbol
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            h.id, h.household_id, h.created_by, h.updated_at, h.is_deleted, h.visibility,
+            h.name, h.currency_code, h.currency_symbol,
+          ]
+        );
+        mergedCount += 1;
+      }
+
+      for (const m of members) {
+        await txn.runAsync(
+          `INSERT OR REPLACE INTO household_members (
+            id, household_id, created_by, updated_at, is_deleted, visibility,
+            member_key, display_name, role
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            m.id, m.household_id, m.created_by, m.updated_at, m.is_deleted, m.visibility,
+            m.member_key, m.display_name, m.role,
+          ]
+        );
+        mergedCount += 1;
+      }
+
+      for (const a of accounts) {
+        await txn.runAsync(
+          `INSERT OR REPLACE INTO accounts (
+            id, household_id, created_by, updated_at, is_deleted, visibility,
+            name, type, institution, opening_balance, last4, is_sample
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            a.id, a.household_id, a.created_by, a.updated_at, a.is_deleted, a.visibility,
+            a.name, a.type, a.institution, a.opening_balance, a.last4, a.is_sample ?? 0,
+          ]
+        );
+        mergedCount += 1;
+      }
+
+      // Insert parent categories before subcategories to satisfy FK constraints cleanly.
+      const sortedCategories = [...categories].sort((a, b) => {
+        if (!a.parent_id && b.parent_id) return -1;
+        if (a.parent_id && !b.parent_id) return 1;
+        return 0;
+      });
+      for (const c of sortedCategories) {
+        await txn.runAsync(
+          `INSERT OR REPLACE INTO categories (
+            id, household_id, created_by, updated_at, is_deleted, visibility,
+            name, parent_id, kind, icon, color, is_sample
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            c.id, c.household_id, c.created_by, c.updated_at, c.is_deleted, c.visibility,
+            c.name, c.parent_id, c.kind, c.icon, c.color, c.is_sample ?? 0,
+          ]
+        );
+        mergedCount += 1;
+      }
+
+      for (const r of renewals) {
+        await txn.runAsync(
+          `INSERT OR REPLACE INTO recurring_renewals (
+            id, household_id, created_by, updated_at, is_deleted, visibility,
+            title, category_id, account_id, amount, frequency, next_due_date,
+            auto_debit, provider, policy_number, notes, last_paid_at, is_sample
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            r.id, r.household_id, r.created_by, r.updated_at, r.is_deleted, r.visibility,
+            r.title, r.category_id, r.account_id, r.amount, r.frequency, r.next_due_date,
+            r.auto_debit, r.provider, r.policy_number, r.notes, r.last_paid_at, r.is_sample ?? 0,
+          ]
+        );
+        mergedCount += 1;
+      }
+
+      for (const tx of transactions) {
+        await txn.runAsync(
+          `INSERT OR REPLACE INTO transactions (
+            id, household_id, created_by, updated_at, is_deleted, visibility,
+            account_id, category_id, type, amount, occurred_at, title, notes,
+            trip_tag, renewal_id, is_sample
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            tx.id, tx.household_id, tx.created_by, tx.updated_at, tx.is_deleted, tx.visibility,
+            tx.account_id, tx.category_id, tx.type, tx.amount, tx.occurred_at, tx.title,
+            tx.notes, tx.trip_tag, tx.renewal_id, tx.is_sample ?? 0,
+          ]
+        );
+        mergedCount += 1;
+      }
+
+      for (const att of attachments) {
+        await txn.runAsync(
+          `INSERT OR REPLACE INTO attachments (
+            id, household_id, created_by, updated_at, is_deleted, visibility,
+            title, attachment_type, linked_entity_type, linked_entity_id,
+            file_name, mime_type, local_file_uri, provider, policy_number, notes, is_sample
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            att.id, att.household_id, att.created_by, att.updated_at, att.is_deleted, att.visibility,
+            att.title, att.attachment_type, att.linked_entity_type, att.linked_entity_id,
+            att.file_name, att.mime_type, att.local_file_uri, att.provider, att.policy_number,
+            att.notes, att.is_sample ?? 0,
+          ]
+        );
+        mergedCount += 1;
+      }
+    });
+
+    return { mergedCount };
+  }
+}
