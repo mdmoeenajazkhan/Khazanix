@@ -223,7 +223,7 @@ function AppShell() {
         <View style={styles.memberRow}>
           {members.map((member) => (
             <View key={member.id} style={styles.memberWrap}>
-              <Avatar name={member.display_name} memberKey={member.member_key} />
+              <Avatar name={member.display_name} color={member.color} />
               <Text style={styles.memberName}>{member.display_name}</Text>
             </View>
           ))}

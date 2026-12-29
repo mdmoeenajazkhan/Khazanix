@@ -55,7 +55,7 @@ export function AccountFormSheet({
         // Card balances are stored negative when money is owed.
         opening_balance: type === 'credit_card' ? -parsedOpening : parsedOpening,
         last4: last4.trim() || null,
-        created_by: prefs.active_member_key,
+        created_by: prefs.active_member_id,
         visibility: 'shared',
       });
       showToast({ message: 'Account added.' });

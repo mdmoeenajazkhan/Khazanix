@@ -1,11 +1,13 @@
 import {
   CURRENCY_OPTIONS,
+  DEFAULT_OWNER_MEMBER_ID,
   type Account,
   type Attachment,
   type Category,
   type CategoryBreakdownItem,
   type DashboardMetrics,
   type FilterScope,
+  type MemberId,
   type RecurringRenewal,
   type RenewalFrequency,
   type SyncMetadata,
@@ -167,9 +169,10 @@ export function activeRecords<T extends SyncMetadata>(records: T[]): T[] {
 }
 
 /**
- * D2 privacy contract (DESIGN.md §5.10): a private record is visible ONLY in
- * its owner's own scope. Combined is neither member's scope, so both members'
- * private records are hidden there; the other member's scope hides them too.
+ * Privacy contract (D2 + D-7): a private record is visible ONLY in its
+ * creator's own scope. Combined hides every member's private records;
+ * another member's scope hides them too. Shared records show in Combined
+ * and in their creator's scope.
  */
 export function isVisibleInScope(record: SyncMetadata, scope: FilterScope): boolean {
   if (record.is_deleted === 1) return false;
@@ -279,7 +282,7 @@ export function computeDashboardMetrics(
           category: root ?? {
             id: 'uncategorized',
             household_id: 'local-household',
-            created_by: 'me',
+            created_by: DEFAULT_OWNER_MEMBER_ID,
             updated_at: '',
             is_deleted: 0,
             visibility: 'shared',
@@ -573,7 +576,7 @@ export function recentFrequentCategoryIds(
   transactions: Transaction[],
   categories: Category[],
   type: 'income' | 'expense',
-  member: 'me' | 'spouse',
+  member: MemberId,
   limit = 8
 ): string[] {
   const kindById = new Map(categories.map((c) => [c.id, c.kind]));
@@ -597,7 +600,7 @@ export function recentFrequentCategoryIds(
 /** Recent distinct titles for description suggestions, newest first. */
 export function recentTitleSuggestions(
   transactions: Transaction[],
-  member: 'me' | 'spouse',
+  member: MemberId,
   query = '',
   limit = 5
 ): string[] {

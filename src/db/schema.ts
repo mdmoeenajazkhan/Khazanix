@@ -9,7 +9,7 @@ export interface Migration {
  * Every domain table MUST include:
  *   id (TEXT PRIMARY KEY - client UUID),
  *   household_id (TEXT NOT NULL),
- *   created_by (TEXT CHECK IN ('me', 'spouse')),
+ *   created_by (TEXT — household_members.id UUID since v2/M1),
  *   updated_at (TEXT NOT NULL - ISO UTC),
  *   is_deleted (INTEGER NOT NULL DEFAULT 0),
  *   visibility (TEXT NOT NULL DEFAULT 'shared' CHECK IN ('shared', 'private'))
@@ -157,6 +157,239 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_renewals_household_updated ON recurring_renewals (household_id, updated_at);
       CREATE INDEX IF NOT EXISTS idx_attachments_linked ON attachments (linked_entity_type, linked_entity_id);
       CREATE INDEX IF NOT EXISTS idx_attachments_household_updated ON attachments (household_id, updated_at);
+    `,
+  },
+  {
+    version: 2,
+    name: '002_n_member_local_model',
+    // M1 (docs/INVITES_PLAN.md): member identity becomes the member UUID.
+    // Rebuilds every table dropping the ('me','spouse') CHECKs, rewrites
+    // created_by 'me'->owner member id / 'spouse'->second member id
+    // (looked up from household_members.member_key, stable-id fallback),
+    // partner->member role (D-4), and adds status/color/joined_at/
+    // auth_user_id to household_members. Runs with foreign_keys OFF
+    // (see runMigrations) inside one transaction; data-preserving.
+    sql: `
+      CREATE TABLE households_v2 (
+        id TEXT PRIMARY KEY NOT NULL,
+        household_id TEXT NOT NULL,
+        created_by TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
+        updated_at TEXT NOT NULL,
+        is_deleted INTEGER NOT NULL DEFAULT 0 CHECK (is_deleted IN (0, 1)),
+        visibility TEXT NOT NULL DEFAULT 'shared' CHECK (visibility IN ('shared', 'private')),
+        name TEXT NOT NULL,
+        currency_code TEXT NOT NULL DEFAULT 'INR',
+        currency_symbol TEXT NOT NULL DEFAULT '₹'
+      );
+      INSERT INTO households_v2 SELECT
+        id, household_id,
+        CASE created_by
+          WHEN 'me' THEN COALESCE((SELECT id FROM household_members WHERE member_key = 'me'), '00000000-0000-4000-8000-000000000001')
+          WHEN 'spouse' THEN COALESCE((SELECT id FROM household_members WHERE member_key = 'spouse'), '00000000-0000-4000-8000-000000000002')
+          ELSE created_by END,
+        updated_at, is_deleted, visibility, name, currency_code, currency_symbol
+      FROM households;
+      DROP TABLE households;
+      ALTER TABLE households_v2 RENAME TO households;
+
+      CREATE TABLE accounts_v2 (
+        id TEXT PRIMARY KEY NOT NULL,
+        household_id TEXT NOT NULL,
+        created_by TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
+        updated_at TEXT NOT NULL,
+        is_deleted INTEGER NOT NULL DEFAULT 0 CHECK (is_deleted IN (0, 1)),
+        visibility TEXT NOT NULL DEFAULT 'shared' CHECK (visibility IN ('shared', 'private')),
+        name TEXT NOT NULL,
+        type TEXT NOT NULL CHECK (type IN ('bank', 'credit_card', 'cash', 'upi')),
+        institution TEXT,
+        opening_balance REAL NOT NULL DEFAULT 0,
+        last4 TEXT,
+        is_sample INTEGER NOT NULL DEFAULT 0 CHECK (is_sample IN (0, 1)),
+        FOREIGN KEY (household_id) REFERENCES households(id) ON DELETE CASCADE
+      );
+      INSERT INTO accounts_v2 SELECT
+        id, household_id,
+        CASE created_by
+          WHEN 'me' THEN COALESCE((SELECT id FROM household_members WHERE member_key = 'me'), '00000000-0000-4000-8000-000000000001')
+          WHEN 'spouse' THEN COALESCE((SELECT id FROM household_members WHERE member_key = 'spouse'), '00000000-0000-4000-8000-000000000002')
+          ELSE created_by END,
+        updated_at, is_deleted, visibility, name, type, institution,
+        opening_balance, last4, is_sample
+      FROM accounts;
+      DROP TABLE accounts;
+      ALTER TABLE accounts_v2 RENAME TO accounts;
+
+      CREATE TABLE categories_v2 (
+        id TEXT PRIMARY KEY NOT NULL,
+        household_id TEXT NOT NULL,
+        created_by TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
+        updated_at TEXT NOT NULL,
+        is_deleted INTEGER NOT NULL DEFAULT 0 CHECK (is_deleted IN (0, 1)),
+        visibility TEXT NOT NULL DEFAULT 'shared' CHECK (visibility IN ('shared', 'private')),
+        name TEXT NOT NULL,
+        parent_id TEXT,
+        kind TEXT NOT NULL CHECK (kind IN ('income', 'expense')),
+        icon TEXT NOT NULL DEFAULT 'pricetag-outline',
+        color TEXT NOT NULL DEFAULT '#C98A1B',
+        is_sample INTEGER NOT NULL DEFAULT 0 CHECK (is_sample IN (0, 1)),
+        FOREIGN KEY (household_id) REFERENCES households(id) ON DELETE CASCADE,
+        FOREIGN KEY (parent_id) REFERENCES categories(id) ON DELETE SET NULL
+      );
+      INSERT INTO categories_v2 SELECT
+        id, household_id,
+        CASE created_by
+          WHEN 'me' THEN COALESCE((SELECT id FROM household_members WHERE member_key = 'me'), '00000000-0000-4000-8000-000000000001')
+          WHEN 'spouse' THEN COALESCE((SELECT id FROM household_members WHERE member_key = 'spouse'), '00000000-0000-4000-8000-000000000002')
+          ELSE created_by END,
+        updated_at, is_deleted, visibility, name, parent_id, kind, icon,
+        color, is_sample
+      FROM categories;
+      DROP TABLE categories;
+      ALTER TABLE categories_v2 RENAME TO categories;
+
+      CREATE TABLE recurring_renewals_v2 (
+        id TEXT PRIMARY KEY NOT NULL,
+        household_id TEXT NOT NULL,
+        created_by TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
+        updated_at TEXT NOT NULL,
+        is_deleted INTEGER NOT NULL DEFAULT 0 CHECK (is_deleted IN (0, 1)),
+        visibility TEXT NOT NULL DEFAULT 'shared' CHECK (visibility IN ('shared', 'private')),
+        title TEXT NOT NULL,
+        category_id TEXT NOT NULL,
+        account_id TEXT,
+        amount REAL NOT NULL CHECK (amount > 0),
+        frequency TEXT NOT NULL CHECK (frequency IN ('monthly', 'quarterly', 'half_yearly', 'annual')),
+        next_due_date TEXT NOT NULL,
+        auto_debit INTEGER NOT NULL DEFAULT 0 CHECK (auto_debit IN (0, 1)),
+        provider TEXT,
+        policy_number TEXT,
+        notes TEXT,
+        last_paid_at TEXT,
+        is_sample INTEGER NOT NULL DEFAULT 0 CHECK (is_sample IN (0, 1)),
+        FOREIGN KEY (household_id) REFERENCES households(id) ON DELETE CASCADE,
+        FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE RESTRICT,
+        FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE SET NULL
+      );
+      INSERT INTO recurring_renewals_v2 SELECT
+        id, household_id,
+        CASE created_by
+          WHEN 'me' THEN COALESCE((SELECT id FROM household_members WHERE member_key = 'me'), '00000000-0000-4000-8000-000000000001')
+          WHEN 'spouse' THEN COALESCE((SELECT id FROM household_members WHERE member_key = 'spouse'), '00000000-0000-4000-8000-000000000002')
+          ELSE created_by END,
+        updated_at, is_deleted, visibility, title, category_id, account_id,
+        amount, frequency, next_due_date, auto_debit, provider,
+        policy_number, notes, last_paid_at, is_sample
+      FROM recurring_renewals;
+      DROP TABLE recurring_renewals;
+      ALTER TABLE recurring_renewals_v2 RENAME TO recurring_renewals;
+
+      CREATE TABLE transactions_v2 (
+        id TEXT PRIMARY KEY NOT NULL,
+        household_id TEXT NOT NULL,
+        created_by TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
+        updated_at TEXT NOT NULL,
+        is_deleted INTEGER NOT NULL DEFAULT 0 CHECK (is_deleted IN (0, 1)),
+        visibility TEXT NOT NULL DEFAULT 'shared' CHECK (visibility IN ('shared', 'private')),
+        account_id TEXT NOT NULL,
+        category_id TEXT NOT NULL,
+        type TEXT NOT NULL CHECK (type IN ('income', 'expense')),
+        amount REAL NOT NULL CHECK (amount > 0),
+        occurred_at TEXT NOT NULL,
+        title TEXT NOT NULL,
+        notes TEXT,
+        trip_tag TEXT,
+        renewal_id TEXT,
+        is_sample INTEGER NOT NULL DEFAULT 0 CHECK (is_sample IN (0, 1)),
+        FOREIGN KEY (household_id) REFERENCES households(id) ON DELETE CASCADE,
+        FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE RESTRICT,
+        FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE RESTRICT,
+        FOREIGN KEY (renewal_id) REFERENCES recurring_renewals(id) ON DELETE SET NULL
+      );
+      INSERT INTO transactions_v2 SELECT
+        id, household_id,
+        CASE created_by
+          WHEN 'me' THEN COALESCE((SELECT id FROM household_members WHERE member_key = 'me'), '00000000-0000-4000-8000-000000000001')
+          WHEN 'spouse' THEN COALESCE((SELECT id FROM household_members WHERE member_key = 'spouse'), '00000000-0000-4000-8000-000000000002')
+          ELSE created_by END,
+        updated_at, is_deleted, visibility, account_id, category_id, type,
+        amount, occurred_at, title, notes, trip_tag, renewal_id, is_sample
+      FROM transactions;
+      DROP TABLE transactions;
+      ALTER TABLE transactions_v2 RENAME TO transactions;
+
+      CREATE TABLE attachments_v2 (
+        id TEXT PRIMARY KEY NOT NULL,
+        household_id TEXT NOT NULL,
+        created_by TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
+        updated_at TEXT NOT NULL,
+        is_deleted INTEGER NOT NULL DEFAULT 0 CHECK (is_deleted IN (0, 1)),
+        visibility TEXT NOT NULL DEFAULT 'shared' CHECK (visibility IN ('shared', 'private')),
+        title TEXT NOT NULL,
+        attachment_type TEXT NOT NULL CHECK (attachment_type IN ('receipt', 'policy', 'invoice', 'note')),
+        linked_entity_type TEXT CHECK (linked_entity_type IN ('transaction', 'renewal')),
+        linked_entity_id TEXT,
+        file_name TEXT,
+        mime_type TEXT,
+        local_file_uri TEXT,
+        provider TEXT,
+        policy_number TEXT,
+        notes TEXT,
+        is_sample INTEGER NOT NULL DEFAULT 0 CHECK (is_sample IN (0, 1)),
+        FOREIGN KEY (household_id) REFERENCES households(id) ON DELETE CASCADE
+      );
+      INSERT INTO attachments_v2 SELECT
+        id, household_id,
+        CASE created_by
+          WHEN 'me' THEN COALESCE((SELECT id FROM household_members WHERE member_key = 'me'), '00000000-0000-4000-8000-000000000001')
+          WHEN 'spouse' THEN COALESCE((SELECT id FROM household_members WHERE member_key = 'spouse'), '00000000-0000-4000-8000-000000000002')
+          ELSE created_by END,
+        updated_at, is_deleted, visibility, title, attachment_type,
+        linked_entity_type, linked_entity_id, file_name, mime_type,
+        local_file_uri, provider, policy_number, notes, is_sample
+      FROM attachments;
+      DROP TABLE attachments;
+      ALTER TABLE attachments_v2 RENAME TO attachments;
+
+      CREATE TABLE household_members_v2 (
+        id TEXT PRIMARY KEY NOT NULL,
+        household_id TEXT NOT NULL,
+        created_by TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
+        updated_at TEXT NOT NULL,
+        is_deleted INTEGER NOT NULL DEFAULT 0 CHECK (is_deleted IN (0, 1)),
+        visibility TEXT NOT NULL DEFAULT 'shared' CHECK (visibility IN ('shared', 'private')),
+        display_name TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('owner', 'admin', 'member', 'viewer')),
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'removed')),
+        color TEXT NOT NULL DEFAULT '#96600F',
+        joined_at TEXT NOT NULL,
+        auth_user_id TEXT,
+        FOREIGN KEY (household_id) REFERENCES households(id) ON DELETE CASCADE
+      );
+      INSERT INTO household_members_v2 SELECT
+        id, household_id,
+        CASE created_by
+          WHEN 'me' THEN COALESCE((SELECT id FROM household_members WHERE member_key = 'me'), '00000000-0000-4000-8000-000000000001')
+          WHEN 'spouse' THEN COALESCE((SELECT id FROM household_members WHERE member_key = 'spouse'), '00000000-0000-4000-8000-000000000002')
+          ELSE created_by END,
+        updated_at, is_deleted, visibility, display_name,
+        CASE role WHEN 'partner' THEN 'member' ELSE role END,
+        CASE is_deleted WHEN 1 THEN 'removed' ELSE 'active' END,
+        CASE member_key WHEN 'spouse' THEN '#0F766E' ELSE '#96600F' END,
+        updated_at, NULL
+      FROM household_members;
+      DROP TABLE household_members;
+      ALTER TABLE household_members_v2 RENAME TO household_members;
+
+      CREATE INDEX IF NOT EXISTS idx_accounts_household_updated ON accounts (household_id, updated_at);
+      CREATE INDEX IF NOT EXISTS idx_categories_household_updated ON categories (household_id, updated_at);
+      CREATE INDEX IF NOT EXISTS idx_transactions_household_date ON transactions (household_id, occurred_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_transactions_household_updated ON transactions (household_id, updated_at);
+      CREATE INDEX IF NOT EXISTS idx_transactions_trip ON transactions (trip_tag);
+      CREATE INDEX IF NOT EXISTS idx_renewals_household_due ON recurring_renewals (household_id, next_due_date ASC);
+      CREATE INDEX IF NOT EXISTS idx_renewals_household_updated ON recurring_renewals (household_id, updated_at);
+      CREATE INDEX IF NOT EXISTS idx_attachments_linked ON attachments (linked_entity_type, linked_entity_id);
+      CREATE INDEX IF NOT EXISTS idx_attachments_household_updated ON attachments (household_id, updated_at);
+      CREATE INDEX IF NOT EXISTS idx_members_household_status ON household_members (household_id, status);
     `,
   },
 ];

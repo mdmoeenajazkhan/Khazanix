@@ -3,6 +3,7 @@ import Storage from 'expo-sqlite/kv-store';
 
 import {
   DEFAULT_HOUSEHOLD_ID,
+  DEFAULT_OWNER_MEMBER_ID,
   type Account,
   type Attachment,
   type BackupPayload,
@@ -11,10 +12,21 @@ import {
   type DevicePreferences,
   type Household,
   type HouseholdMember,
-  type MemberKey,
+  type MemberId,
+  type MemberRole,
   type RecurringRenewal,
   type Transaction,
 } from '../types/domain';
+import {
+  addMemberError,
+  authorWriteError,
+  migrateLegacyPreferences,
+  migrateLegacySnapshot,
+  nextMemberColor,
+  ownerInvariantError,
+  removeMemberError,
+  updateMemberError,
+} from '../utils/members';
 import {
   advanceRenewalDueDate,
   applyAttachmentUpdate,
@@ -37,14 +49,14 @@ import type {
   UpdateTransactionInput,
 } from './repository';
 import { MIGRATIONS } from './schema';
-import { buildBaseCatalog, buildSampleData } from './seedData';
+import { buildBaseCatalog, buildSampleData, buildSampleSecondMember } from './seedData';
 
 const DB_NAME = 'khazanix.db';
 const PREFS_KEY = 'khazanix.device_prefs.v1';
 
 const DEFAULT_PREFS: DevicePreferences = {
   last_used_account_id: null,
-  active_member_key: 'me',
+  active_member_id: DEFAULT_OWNER_MEMBER_ID,
   biometric_lock_enabled: false,
   has_initialized_seed: false,
   has_completed_onboarding: false,
@@ -106,10 +118,18 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
 
     for (const migration of MIGRATIONS) {
       if (migration.version > currentVersion) {
-        await db.withExclusiveTransactionAsync(async (txn) => {
-          await txn.execAsync(migration.sql);
-          await txn.execAsync(`PRAGMA user_version = ${migration.version};`);
-        });
+        // Table-rebuild migrations (v2) must run with FK enforcement off:
+        // dropping a parent table with FK on would cascade-delete children.
+        // The pragma is a no-op inside a transaction, so toggle around it.
+        await db.execAsync('PRAGMA foreign_keys = OFF;');
+        try {
+          await db.withExclusiveTransactionAsync(async (txn) => {
+            await txn.execAsync(migration.sql);
+            await txn.execAsync(`PRAGMA user_version = ${migration.version};`);
+          });
+        } finally {
+          await db.execAsync('PRAGMA foreign_keys = ON;');
+        }
         currentVersion = migration.version;
       }
     }
@@ -167,8 +187,8 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
         await txn.runAsync(
           `INSERT OR IGNORE INTO household_members (
             id, household_id, created_by, updated_at, is_deleted, visibility,
-            member_key, display_name, role
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            display_name, role, status, color, joined_at, auth_user_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             m.id,
             m.household_id,
@@ -176,9 +196,12 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
             m.updated_at,
             m.is_deleted,
             m.visibility,
-            m.member_key,
             m.display_name,
             m.role,
+            m.status,
+            m.color,
+            m.joined_at,
+            m.auth_user_id,
           ]
         );
       }
@@ -234,7 +257,9 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
   private async readStoredPreferences(): Promise<Partial<DevicePreferences> | null> {
     try {
       const raw = await Storage.getItemAsync(PREFS_KEY);
-      return raw ? (JSON.parse(raw) as Partial<DevicePreferences>) : null;
+      return raw
+        ? migrateLegacyPreferences(JSON.parse(raw) as Record<string, unknown>)
+        : null;
     } catch {
       return null;
     }
@@ -291,7 +316,7 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
     try {
       const raw = await Storage.getItemAsync(PREFS_KEY);
       if (!raw) return { ...DEFAULT_PREFS };
-      const parsed = JSON.parse(raw) as Partial<DevicePreferences>;
+      const parsed = migrateLegacyPreferences(JSON.parse(raw) as Record<string, unknown>);
       return { ...DEFAULT_PREFS, ...parsed, theme_preference: normalizeThemePreference(parsed.theme_preference) };
     } catch {
       return { ...DEFAULT_PREFS };
@@ -331,20 +356,113 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
     );
   }
 
-  async updateMemberName(memberKey: MemberKey, displayName: string): Promise<void> {
+  private async getMembers(db: SQLite.SQLiteDatabase): Promise<HouseholdMember[]> {
+    return db.getAllAsync<HouseholdMember>('SELECT * FROM household_members');
+  }
+
+  async addMember(input: {
+    name: string;
+    role: Exclude<MemberRole, 'owner'>;
+    actorId: MemberId;
+  }): Promise<HouseholdMember> {
+    const db = await this.getDb();
+    const members = await this.getMembers(db);
+    const error = addMemberError(members, input.actorId, input.name, input.role);
+    if (error) throw new Error(error);
+    const ts = nowIsoUtc();
+    const member: HouseholdMember = {
+      ...createSyncMetadata({ id: generateId(), created_by: input.actorId, updated_at: ts }),
+      display_name: input.name.trim(),
+      role: input.role,
+      status: 'active',
+      color: nextMemberColor(members),
+      joined_at: ts,
+      auth_user_id: null,
+    };
+    await db.runAsync(
+      `INSERT INTO household_members (
+        id, household_id, created_by, updated_at, is_deleted, visibility,
+        display_name, role, status, color, joined_at, auth_user_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        member.id, member.household_id, member.created_by, member.updated_at,
+        member.is_deleted, member.visibility, member.display_name, member.role,
+        member.status, member.color, member.joined_at, member.auth_user_id,
+      ]
+    );
+    return member;
+  }
+
+  async updateMember(input: {
+    id: MemberId;
+    actorId: MemberId;
+    display_name?: string;
+    role?: MemberRole;
+  }): Promise<HouseholdMember> {
+    const db = await this.getDb();
+    const members = await this.getMembers(db);
+    const error = updateMemberError(members, input.actorId, input.id, input);
+    if (error) throw new Error(error);
+    const member = members.find((m) => m.id === input.id);
+    if (!member) throw new Error('Member not found.');
+    const updated: HouseholdMember = {
+      ...member,
+      display_name: input.display_name?.trim() ?? member.display_name,
+      role: input.role ?? member.role,
+      updated_at: nowIsoUtc(),
+    };
+    const invariant = ownerInvariantError(
+      members.map((m) => (m.id === updated.id ? updated : m))
+    );
+    if (invariant) throw new Error(invariant);
+    await db.runAsync(
+      'UPDATE household_members SET display_name = ?, role = ?, updated_at = ? WHERE id = ?',
+      [updated.display_name, updated.role, updated.updated_at, updated.id]
+    );
+    return updated;
+  }
+
+  async removeMember(input: { id: MemberId; actorId: MemberId }): Promise<void> {
+    const db = await this.getDb();
+    const members = await this.getMembers(db);
+    const error = removeMemberError(members, input.actorId, input.id);
+    if (error) throw new Error(error);
+    // Soft-delete only: their entries stay attributed to them.
+    await db.runAsync(
+      `UPDATE household_members
+       SET is_deleted = 1, status = 'removed', updated_at = ? WHERE id = ?`,
+      [nowIsoUtc(), input.id]
+    );
+    const prefs = await this.getPreferences();
+    if (prefs.active_member_id === input.id) {
+      const owner = members.find(
+        (m) => m.is_deleted === 0 && m.status === 'active' && m.role === 'owner'
+      );
+      if (owner) await this.updatePreferences({ active_member_id: owner.id });
+    }
+  }
+
+  async updateMemberName(memberId: MemberId, displayName: string): Promise<void> {
     const db = await this.getDb();
     const trimmed = displayName.trim();
     if (!trimmed) return;
     await db.runAsync(
       `UPDATE household_members
        SET display_name = ?, updated_at = ?
-       WHERE household_id = ? AND member_key = ?`,
-      [trimmed, nowIsoUtc(), DEFAULT_HOUSEHOLD_ID, memberKey]
+       WHERE household_id = ? AND id = ?`,
+      [trimmed, nowIsoUtc(), DEFAULT_HOUSEHOLD_ID, memberId]
     );
+  }
+
+  /** Viewer/unknown-author write guard (repository-level, both impls). */
+  private async assertCanAuthor(db: SQLite.SQLiteDatabase, authorId: MemberId): Promise<void> {
+    const error = authorWriteError(await this.getMembers(db), authorId);
+    if (error) throw new Error(error);
   }
 
   async createAccount(input: CreateAccountInput): Promise<Account> {
     const db = await this.getDb();
+    await this.assertCanAuthor(db, input.created_by);
     const record: Account = {
       ...createSyncMetadata({
         id: generateId(),
@@ -384,6 +502,7 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
 
   async createTransaction(input: CreateTransactionInput): Promise<Transaction> {
     const db = await this.getDb();
+    await this.assertCanAuthor(db, input.created_by);
     const record: Transaction = {
       ...createSyncMetadata({
         id: generateId(),
@@ -487,6 +606,7 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
 
   async createRenewal(input: CreateRenewalInput): Promise<RecurringRenewal> {
     const db = await this.getDb();
+    await this.assertCanAuthor(db, input.created_by);
     const record: RecurringRenewal = {
       ...createSyncMetadata({
         id: generateId(),
@@ -539,6 +659,7 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
 
   async markRenewalPaid(options: MarkRenewalPaidOptions): Promise<void> {
     const db = await this.getDb();
+    if (options.createTransaction) await this.assertCanAuthor(db, options.createdBy);
     const renewal = await db.getFirstAsync<RecurringRenewal>(
       'SELECT * FROM recurring_renewals WHERE id = ? LIMIT 1',
       [options.renewalId]
@@ -648,6 +769,7 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
 
   async createAttachment(input: CreateAttachmentInput): Promise<Attachment> {
     const db = await this.getDb();
+    await this.assertCanAuthor(db, input.created_by);
     const record: Attachment = {
       ...createSyncMetadata({
         id: generateId(),
@@ -754,7 +876,28 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
 
   private async loadSampleDataInternal(db: SQLite.SQLiteDatabase): Promise<void> {
     await this.ensureBaseCatalog(db);
-    const sample = buildSampleData();
+    // Demo entries need a second member: reuse an existing non-owner, or
+    // add the stable sample member (renameable/removable like any member).
+    const members = await this.getMembers(db);
+    let second = members.find(
+      (m) => m.is_deleted === 0 && m.status === 'active' && m.role !== 'owner'
+    );
+    if (!second) {
+      second = buildSampleSecondMember();
+      await db.runAsync(
+        `INSERT INTO household_members (
+          id, household_id, created_by, updated_at, is_deleted, visibility,
+          display_name, role, status, color, joined_at, auth_user_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET is_deleted = 0, status = 'active'`,
+        [
+          second.id, second.household_id, second.created_by, second.updated_at,
+          second.is_deleted, second.visibility, second.display_name, second.role,
+          second.status, second.color, second.joined_at, second.auth_user_id,
+        ]
+      );
+    }
+    const sample = buildSampleData(new Date(), second.id);
 
     await db.withExclusiveTransactionAsync(async (txn) => {
       for (const a of sample.accounts) {
@@ -882,10 +1025,11 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
 
   async importBackup(payload: BackupPayload): Promise<{ mergedCount: number }> {
     const db = await this.getDb();
+    payload = { ...payload, tables: migrateLegacySnapshot(payload.tables).snapshot };
     const current = await this.getSnapshot();
     let mergedCount = 0;
 
-    const pickWinner = <T extends { id: string; updated_at: string; is_deleted: 0 | 1; household_id: string; created_by: MemberKey; visibility: 'shared' | 'private' }>(
+    const pickWinner = <T extends { id: string; updated_at: string; is_deleted: 0 | 1; household_id: string; created_by: MemberId; visibility: 'shared' | 'private' }>(
       localArr: T[],
       incomingArr: T[]
     ): T[] => {
@@ -909,6 +1053,13 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
     const transactions = pickWinner(current.transactions, payload.tables.transactions);
     const attachments = pickWinner(current.attachments, payload.tables.attachments);
 
+    const mergedMembers = [
+      ...current.household_members.filter((m) => !members.some((w) => w.id === m.id)),
+      ...members,
+    ];
+    const invariant = ownerInvariantError(mergedMembers);
+    if (invariant) throw new Error(`Backup import would break the household: ${invariant}`);
+
     await db.withExclusiveTransactionAsync(async (txn) => {
       for (const h of households) {
         await txn.runAsync(
@@ -928,11 +1079,11 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
         await txn.runAsync(
           `INSERT OR REPLACE INTO household_members (
             id, household_id, created_by, updated_at, is_deleted, visibility,
-            member_key, display_name, role
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            display_name, role, status, color, joined_at, auth_user_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             m.id, m.household_id, m.created_by, m.updated_at, m.is_deleted, m.visibility,
-            m.member_key, m.display_name, m.role,
+            m.display_name, m.role, m.status, m.color, m.joined_at, m.auth_user_id,
           ]
         );
         mergedCount += 1;

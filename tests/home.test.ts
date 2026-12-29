@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import { BASE_IDS } from '../src/db/seedData';
 import type { Account, Category, RecurringRenewal, Transaction } from '../src/types/domain';
 import {
   computeAccountBalances,
@@ -15,7 +16,7 @@ import {
 
 const meta = {
   household_id: 'local-household',
-  created_by: 'me' as const,
+  created_by: BASE_IDS.memberOwner,
   updated_at: '2026-12-01T00:00:00.000Z',
   is_deleted: 0 as const,
   visibility: 'shared' as const,

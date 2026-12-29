@@ -16,32 +16,36 @@ import { getBiometricStatus, type BiometricStatus } from '../services/biometricS
 import { formatCurrency } from '../utils/finance';
 
 /**
- * First-run onboarding (UI-4/D4, DESIGN §5.2): household names → real
+ * First-run onboarding (UI-4/D4, DESIGN §5.2): owner + optional member → real
  * accounts OR explicit sample-data opt-in → lock offer + backup reminder.
  * Every step is skippable; nothing is pre-loaded silently.
  */
 export function OnboardingScreen() {
   const {
     household,
+    members,
     accounts,
     hasSampleData,
     currencySymbol,
     currencyCode,
     updateHousehold,
     updateMemberName,
+    addMember,
     updatePreferences,
     loadSampleData,
     clearSampleData,
-    getMemberLabel,
   } = useAppData();
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
   const { showToast } = useToast();
 
   const [step, setStep] = useState(1);
+  const owner = members.find((m) => m.role === 'owner') ?? members[0];
   const [householdName, setHouseholdName] = useState(household?.name ?? '');
-  const [meName, setMeName] = useState(getMemberLabel('me'));
-  const [spouseName, setSpouseName] = useState(getMemberLabel('spouse'));
+  const [ownerName, setOwnerName] = useState(owner?.display_name ?? '');
+  // Optional second member (M1): blank means a one-person household for
+  // now; more members can be added anytime in Settings → Members.
+  const [secondName, setSecondName] = useState('');
   const [accountFormOpen, setAccountFormOpen] = useState(false);
   const [biometric, setBiometric] = useState<BiometricStatus | null>(null);
   const [busy, setBusy] = useState(false);
@@ -60,8 +64,10 @@ export function OnboardingScreen() {
     setBusy(true);
     try {
       if (householdName.trim()) await updateHousehold({ name: householdName.trim() });
-      if (meName.trim()) await updateMemberName('me', meName.trim());
-      if (spouseName.trim()) await updateMemberName('spouse', spouseName.trim());
+      if (owner && ownerName.trim()) await updateMemberName(owner.id, ownerName.trim());
+      if (secondName.trim() && members.length < 2) {
+        await addMember(secondName.trim(), 'member');
+      }
       setStep(2);
     } finally {
       setBusy(false);
@@ -114,17 +120,26 @@ export function OnboardingScreen() {
             placeholder="e.g. Khan Family"
           />
           <View style={styles.memberRow}>
-            <Avatar name={meName || 'Me'} memberKey="me" size={40} />
+            <Avatar name={ownerName || 'Me'} color={owner?.color} size={40} />
             <View style={styles.flex}>
-              <TextField label="Your name" value={meName} onChangeText={setMeName} />
+              <TextField label="Your name" value={ownerName} onChangeText={setOwnerName} />
             </View>
           </View>
           <View style={styles.memberRow}>
-            <Avatar name={spouseName || 'Spouse'} memberKey="spouse" size={40} />
+            <Avatar name={secondName || '?'} color="#0F766E" size={40} />
             <View style={styles.flex}>
-              <TextField label="Partner's name" value={spouseName} onChangeText={setSpouseName} />
+              <TextField
+                label="Add a family member (optional)"
+                value={secondName}
+                onChangeText={setSecondName}
+                placeholder="e.g. spouse, parent — or leave blank"
+              />
             </View>
           </View>
+          <Text style={styles.body}>
+            Members share this device for now. You can add more people, and set who can edit,
+            anytime in Settings → Members.
+          </Text>
           <Button label="Continue" onPress={() => void saveNames()} loading={busy} />
           <Button label="Skip" variant="ghost" onPress={() => setStep(2)} />
         </Card>

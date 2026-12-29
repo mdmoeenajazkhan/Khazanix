@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Platform, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { AccountFormSheet } from '../components/AccountFormSheet';
+import { MemberFormSheet } from '../components/MemberFormSheet';
 import { Button, IconButton } from '../components/Button';
 import { Chip, SegmentedControl } from '../components/Chip';
 import { TextField } from '../components/Fields';
@@ -23,13 +24,17 @@ import {
   type BiometricStatus,
 } from '../services/biometricService';
 import { getSupabaseSyncReadiness } from '../services/supabaseConfig';
-import { CURRENCY_OPTIONS, type MemberKey, type ThemePreference } from '../types/domain';
+import { CURRENCY_OPTIONS, type HouseholdMember, type ThemePreference } from '../types/domain';
+import { roleLabel } from '../utils/members';
 import { confirmAction, showMessage } from '../utils/alerts';
 
 export function SettingsScreen({ onBack }: { onBack?: () => void }) {
   const {
     household,
     members,
+    activeMember,
+    canWriteActive,
+    canManageMembersActive,
     accounts,
     currencySymbol,
     snapshot,
@@ -37,7 +42,7 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
     hasSampleData,
     currencyCode,
     updateHousehold,
-    updateMemberName,
+    removeMember,
     updatePreferences,
     loadSampleData,
     clearSampleData,
@@ -48,8 +53,7 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
   const { showToast } = useToast();
 
   const [householdNameDraft, setHouseholdNameDraft] = useState<string | null>(null);
-  const [meNameDraft, setMeNameDraft] = useState<string | null>(null);
-  const [spouseNameDraft, setSpouseNameDraft] = useState<string | null>(null);
+  const [memberForm, setMemberForm] = useState<{ member: HouseholdMember | null } | null>(null);
   const [biometricStatus, setBiometricStatus] = useState<BiometricStatus>({
     available: false,
     enrolled: false,
@@ -60,9 +64,6 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
   const supabaseStatus = getSupabaseSyncReadiness();
 
   const householdName = householdNameDraft ?? household?.name ?? 'Our Family Finance';
-  const meName = meNameDraft ?? members.find((m) => m.member_key === 'me')?.display_name ?? 'Me';
-  const spouseName =
-    spouseNameDraft ?? members.find((m) => m.member_key === 'spouse')?.display_name ?? 'Spouse';
 
   useEffect(() => {
     let active = true;
@@ -77,15 +78,26 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
   const handleSaveProfile = async () => {
     try {
       await updateHousehold({ name: householdName.trim() || 'Our Family Finance' });
-      await updateMemberName('me', meName.trim() || 'Me');
-      await updateMemberName('spouse', spouseName.trim() || 'Spouse');
       setHouseholdNameDraft(null);
-      setMeNameDraft(null);
-      setSpouseNameDraft(null);
-      showToast({ message: 'Profile saved on this device.' });
+      showToast({ message: 'Household saved on this device.' });
     } catch (err) {
-      showMessage('Save failed', err instanceof Error ? err.message : 'Unable to save profile.');
+      showMessage('Save failed', err instanceof Error ? err.message : 'Unable to save household.');
     }
+  };
+
+  const handleRemoveMember = (member: HouseholdMember) => {
+    confirmAction(
+      `Remove ${member.display_name}?`,
+      'They will no longer appear as a member or a view on this device. Entries they added stay, still showing their name. This does not delete any records.',
+      'Remove member',
+      () => {
+        void removeMember(member.id)
+          .then(() => showToast({ message: `${member.display_name} removed from this device.` }))
+          .catch((err: unknown) =>
+            showMessage('Remove failed', err instanceof Error ? err.message : 'Unable to remove member.')
+          );
+      }
+    );
   };
 
   const handleToggleBiometric = async (next: boolean) => {
@@ -193,32 +205,12 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
       <SectionHeader title="Household" />
       <Card style={styles.card}>
         <View style={styles.memberRow}>
-          <Avatar name={meName || 'Me'} memberKey="me" />
-          <Avatar name={spouseName || 'Spouse'} memberKey="spouse" />
+          {members.slice(0, 4).map((member) => (
+            <Avatar key={member.id} name={member.display_name} color={member.color} />
+          ))}
           <Text style={styles.actionDesc}>{householdName}</Text>
         </View>
         <TextField label="Household name" value={householdName} onChangeText={setHouseholdNameDraft} />
-        <View style={styles.row}>
-          <View style={styles.flex}>
-            <TextField label="Your name" value={meName} onChangeText={setMeNameDraft} />
-          </View>
-          <View style={styles.flex}>
-            <TextField label="Partner's name" value={spouseName} onChangeText={setSpouseNameDraft} />
-          </View>
-        </View>
-        <Text style={styles.groupLabel}>Default author for new entries</Text>
-        <SegmentedControl<MemberKey>
-          accessibilityLabel="Default author for new entries"
-          value={prefs.active_member_key}
-          onChange={(key) => {
-            void updatePreferences({ active_member_key: key });
-            showToast({ message: 'Default author updated.' });
-          }}
-          options={[
-            { key: 'me', label: meName || 'Me' },
-            { key: 'spouse', label: spouseName || 'Spouse' },
-          ]}
-        />
         <Text style={styles.groupLabel}>Display currency</Text>
         <View style={styles.chipsWrap}>
           {CURRENCY_OPTIONS.map((opt) => (
@@ -234,7 +226,7 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
             />
           ))}
         </View>
-        <Button label="Save Profile" onPress={() => void handleSaveProfile()} />
+        <Button label="Save Household" onPress={() => void handleSaveProfile()} />
         <Text style={styles.groupLabel}>Accounts</Text>
         {accounts.length === 0 ? (
           <Text style={styles.actionDesc}>No accounts yet. Add your bank, card, UPI or cash.</Text>
@@ -257,8 +249,90 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
           icon="add"
           variant="secondary"
           accessibilityLabel="Add an account"
+          disabled={!canWriteActive}
           onPress={() => setAccountFormOpen(true)}
         />
+        {!canWriteActive && activeMember ? (
+          <Text style={styles.actionDesc}>
+            {activeMember.display_name} is a viewer and cannot add accounts or entries.
+          </Text>
+        ) : null}
+      </Card>
+
+      <SectionHeader title="Members" subtitle="People in this household on this device" />
+      <Card style={styles.card}>
+        {members.map((member) => {
+          const isActive = activeMember?.id === member.id;
+          return (
+            <View key={member.id} style={styles.memberBlock}>
+              <ListRow
+                leading={<Avatar name={member.display_name} color={member.color} />}
+                title={member.display_name}
+                subtitle={
+                  isActive
+                    ? `${roleLabel(member.role)} · active on this device`
+                    : roleLabel(member.role)
+                }
+                trailing={
+                  <Badge
+                    label={roleLabel(member.role)}
+                    color={colors.primary}
+                    backgroundColor={colors.primarySoft}
+                  />
+                }
+              />
+              <View style={styles.memberActions}>
+                {!isActive ? (
+                  <Button
+                    label="Use as active"
+                    variant="ghost"
+                    accessibilityLabel={`Use ${member.display_name} as the active member`}
+                    onPress={() => {
+                      void updatePreferences({ active_member_id: member.id });
+                      showToast({ message: `${member.display_name} is now the active member.` });
+                    }}
+                  />
+                ) : null}
+                {canManageMembersActive ? (
+                  <Button
+                    label="Edit"
+                    variant="ghost"
+                    accessibilityLabel={`Edit ${member.display_name}`}
+                    onPress={() => setMemberForm({ member })}
+                  />
+                ) : null}
+                {canManageMembersActive && member.role !== 'owner' ? (
+                  <Button
+                    label="Remove"
+                    variant="ghost"
+                    accessibilityLabel={`Remove ${member.display_name}`}
+                    onPress={() => handleRemoveMember(member)}
+                  />
+                ) : null}
+              </View>
+            </View>
+          );
+        })}
+        {canManageMembersActive ? (
+          <Button
+            label="Add member"
+            icon="person-add-outline"
+            variant="secondary"
+            accessibilityLabel="Add a household member"
+            onPress={() => setMemberForm({ member: null })}
+          />
+        ) : (
+          <Text style={styles.actionDesc}>
+            Only the owner or an admin can add or change members. Switch the active member
+            above if that is you.
+          </Text>
+        )}
+        <Text style={styles.actionDesc}>
+          Members currently share this one device — inviting family to join from their own
+          phone is not available yet. Roles (owner, admin, member, viewer) control what can
+          be changed here; they are not account security, since anyone who can unlock the
+          app can switch the active member.
+        </Text>
       </Card>
 
       <SectionHeader title="Appearance" subtitle="Applies on this device only" />
@@ -304,9 +378,10 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
         </View>
         <Text style={styles.groupLabel}>What “Private” means today</Text>
         <Text style={styles.actionDesc}>
-          A private entry shows only in its owner&apos;s own view (tap their name at the top of
-          Home or Ledger). It is hidden from the Combined view, from the other member&apos;s
-          view, and from totals, balances, search and the Vault in those views. Everything is
+          A private entry shows only in its creator&apos;s own view (tap their name at the top
+          of Home or Ledger). It is hidden from the Combined view, from every other
+          member&apos;s view, and from totals, balances, search and the Vault in those views.
+          Everything is
           still stored on this one device — anyone who can unlock the app and switch to the
           owner&apos;s view can see it, and backups/exports include private entries. Family
           sync with per-member privacy is not set up yet.
@@ -385,8 +460,8 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
             ? 'Sync configuration found on this device.'
             : 'Family sync is not set up yet. Your records stay on this device.'}
         </Text>
-        <Text style={styles.advancedLine}>App version: 0.1.0</Text>
-        <Text style={styles.advancedLine}>Database schema: v1 (sync-ready)</Text>
+        <Text style={styles.advancedLine}>App version: 0.2.0</Text>
+        <Text style={styles.advancedLine}>Database schema: v2 (member UUIDs, sync-ready)</Text>
         <Text style={styles.advancedLine}>
           Storage: {Platform.OS === 'web' ? 'browser storage (web preview)' : 'on-device database'}
         </Text>
@@ -405,6 +480,13 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
       {accountFormOpen ? (
         <AccountFormSheet visible onClose={() => setAccountFormOpen(false)} />
       ) : null}
+      {memberForm ? (
+        <MemberFormSheet
+          visible
+          member={memberForm.member}
+          onClose={() => setMemberForm(null)}
+        />
+      ) : null}
     </Screen>
   );
 }
@@ -413,6 +495,8 @@ const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     card: { gap: spacing.sm },
     memberRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    memberBlock: { gap: 2 },
+    memberActions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
     row: { flexDirection: 'row', gap: spacing.sm },
     rowBetween: {
       flexDirection: 'row',

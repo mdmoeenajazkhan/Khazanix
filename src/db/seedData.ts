@@ -1,5 +1,8 @@
 import {
   DEFAULT_HOUSEHOLD_ID,
+  DEFAULT_OWNER_MEMBER_ID,
+  DEFAULT_SECOND_MEMBER_ID,
+  type MemberId,
   type Account,
   type Attachment,
   type Category,
@@ -18,8 +21,8 @@ import { createSyncMetadata, nowIsoUtc } from '../utils/sync';
  */
 export const BASE_IDS = {
   household: DEFAULT_HOUSEHOLD_ID,
-  memberMe: '00000000-0000-4000-8000-000000000001',
-  memberSpouse: '00000000-0000-4000-8000-000000000002',
+  memberOwner: DEFAULT_OWNER_MEMBER_ID,
+  memberSecond: DEFAULT_SECOND_MEMBER_ID,
 
   accBank: '10000000-0000-4000-8000-000000000001',
   accCard: '10000000-0000-4000-8000-000000000002',
@@ -87,25 +90,29 @@ export function buildBaseCatalog(timestamp: string = nowIsoUtc()): Pick<
 > {
   const households: Household[] = [
     {
-      ...createSyncMetadata({ id: BASE_IDS.household, updated_at: timestamp, created_by: 'me' }),
+      ...createSyncMetadata({ id: BASE_IDS.household, updated_at: timestamp, created_by: BASE_IDS.memberOwner }),
       name: 'Our Family Finance',
       currency_code: 'INR',
       currency_symbol: '₹',
     },
   ];
 
+  // M1: a fresh household starts with exactly one member — the owner
+  // (primary user). Additional members are added in onboarding/Settings;
+  // there is no fixed second/'spouse' member (decision D-4).
   const household_members: HouseholdMember[] = [
     {
-      ...createSyncMetadata({ id: BASE_IDS.memberMe, updated_at: timestamp, created_by: 'me' }),
-      member_key: 'me',
+      ...createSyncMetadata({
+        id: BASE_IDS.memberOwner,
+        updated_at: timestamp,
+        created_by: BASE_IDS.memberOwner,
+      }),
       display_name: 'Me',
       role: 'owner',
-    },
-    {
-      ...createSyncMetadata({ id: BASE_IDS.memberSpouse, updated_at: timestamp, created_by: 'me' }),
-      member_key: 'spouse',
-      display_name: 'Spouse',
-      role: 'partner',
+      status: 'active',
+      color: '#96600F',
+      joined_at: timestamp,
+      auth_user_id: null,
     },
   ];
 
@@ -119,7 +126,7 @@ export function buildBaseCatalog(timestamp: string = nowIsoUtc()): Pick<
     icon: string,
     color: string
   ): Category => ({
-    ...createSyncMetadata({ id, updated_at: timestamp, created_by: 'me' }),
+    ...createSyncMetadata({ id, updated_at: timestamp, created_by: BASE_IDS.memberOwner }),
     name,
     kind,
     parent_id,
@@ -197,10 +204,13 @@ export function buildBaseCatalog(timestamp: string = nowIsoUtc()): Pick<
  * They are NOT in the base catalog — a fresh install starts with no accounts
  * until onboarding adds real ones or the user opts into sample data.
  */
-export function buildSampleAccounts(timestamp: string = nowIsoUtc()): Account[] {
+export function buildSampleAccounts(
+  timestamp: string = nowIsoUtc(),
+  secondMemberId: MemberId = BASE_IDS.memberSecond
+): Account[] {
   const sampleAccounts: Account[] = [
     {
-      ...createSyncMetadata({ id: BASE_IDS.accBank, updated_at: timestamp, created_by: 'me' }),
+      ...createSyncMetadata({ id: BASE_IDS.accBank, updated_at: timestamp, created_by: BASE_IDS.memberOwner }),
       name: 'HDFC Salary Bank',
       type: 'bank',
       institution: 'HDFC Bank',
@@ -209,7 +219,7 @@ export function buildSampleAccounts(timestamp: string = nowIsoUtc()): Account[] 
       is_sample: 1,
     },
     {
-      ...createSyncMetadata({ id: BASE_IDS.accCard, updated_at: timestamp, created_by: 'me' }),
+      ...createSyncMetadata({ id: BASE_IDS.accCard, updated_at: timestamp, created_by: BASE_IDS.memberOwner }),
       name: 'ICICI Coral Card',
       type: 'credit_card',
       institution: 'ICICI Bank',
@@ -218,7 +228,7 @@ export function buildSampleAccounts(timestamp: string = nowIsoUtc()): Account[] 
       is_sample: 1,
     },
     {
-      ...createSyncMetadata({ id: BASE_IDS.accUpi, updated_at: timestamp, created_by: 'me' }),
+      ...createSyncMetadata({ id: BASE_IDS.accUpi, updated_at: timestamp, created_by: BASE_IDS.memberOwner }),
       name: 'GPay UPI',
       type: 'upi',
       institution: 'UPI',
@@ -227,7 +237,7 @@ export function buildSampleAccounts(timestamp: string = nowIsoUtc()): Account[] 
       is_sample: 1,
     },
     {
-      ...createSyncMetadata({ id: BASE_IDS.accCash, updated_at: timestamp, created_by: 'spouse' }),
+      ...createSyncMetadata({ id: BASE_IDS.accCash, updated_at: timestamp, created_by: secondMemberId }),
       name: 'Wallet Cash',
       type: 'cash',
       institution: null,
@@ -239,6 +249,23 @@ export function buildSampleAccounts(timestamp: string = nowIsoUtc()): Account[] 
   return sampleAccounts;
 }
 
+/** Demo second member added with sample data when the household has none. */
+export function buildSampleSecondMember(timestamp: string = nowIsoUtc()): HouseholdMember {
+  return {
+    ...createSyncMetadata({
+      id: BASE_IDS.memberSecond,
+      updated_at: timestamp,
+      created_by: BASE_IDS.memberOwner,
+    }),
+    display_name: 'Spouse',
+    role: 'member',
+    status: 'active',
+    color: '#0F766E',
+    joined_at: timestamp,
+    auth_user_id: null,
+  };
+}
+
 /** Exact seed identity of each sample account, for safe reflagging (UI-4). */
 export const SAMPLE_ACCOUNT_SPECS = [
   { id: BASE_IDS.accBank, name: 'HDFC Salary Bank', type: 'bank', institution: 'HDFC Bank', opening_balance: 185000, last4: '4821' },
@@ -247,7 +274,16 @@ export const SAMPLE_ACCOUNT_SPECS = [
   { id: BASE_IDS.accCash, name: 'Wallet Cash', type: 'cash', institution: null, opening_balance: 4500, last4: null },
 ] as const;
 
-export function buildSampleData(referenceDate: Date = new Date()): {
+/**
+ * Sample/demo rows. Entries formerly attributed to the fixed 'spouse' are
+ * attributed to `secondMemberId` — an existing non-owner member when the
+ * household has one, else the stable sample second member the repository
+ * adds alongside the demo data.
+ */
+export function buildSampleData(
+  referenceDate: Date = new Date(),
+  secondMemberId: MemberId = BASE_IDS.memberSecond
+): {
   accounts: Account[];
   transactions: Transaction[];
   recurring_renewals: RecurringRenewal[];
@@ -263,7 +299,7 @@ export function buildSampleData(referenceDate: Date = new Date()): {
 
   const recurring_renewals: RecurringRenewal[] = [
     {
-      ...createSyncMetadata({ id: renCarServiceId, updated_at: ts, created_by: 'me' }),
+      ...createSyncMetadata({ id: renCarServiceId, updated_at: ts, created_by: BASE_IDS.memberOwner }),
       title: 'Car Annual Service (Hyundai Creta)',
       category_id: BASE_IDS.catAutoService,
       account_id: BASE_IDS.accCard,
@@ -278,7 +314,7 @@ export function buildSampleData(referenceDate: Date = new Date()): {
       is_sample: 1,
     },
     {
-      ...createSyncMetadata({ id: renMedicalId, updated_at: ts, created_by: 'me' }),
+      ...createSyncMetadata({ id: renMedicalId, updated_at: ts, created_by: BASE_IDS.memberOwner }),
       title: 'Family Floater Medical Insurance',
       category_id: BASE_IDS.catInsMedical,
       account_id: BASE_IDS.accBank,
@@ -293,7 +329,7 @@ export function buildSampleData(referenceDate: Date = new Date()): {
       is_sample: 1,
     },
     {
-      ...createSyncMetadata({ id: renBroadbandId, updated_at: ts, created_by: 'spouse' }),
+      ...createSyncMetadata({ id: renBroadbandId, updated_at: ts, created_by: secondMemberId }),
       title: 'Home Fiber Broadband Plan',
       category_id: BASE_IDS.catHomeUtilities,
       account_id: BASE_IDS.accUpi,
@@ -308,7 +344,7 @@ export function buildSampleData(referenceDate: Date = new Date()): {
       is_sample: 1,
     },
     {
-      ...createSyncMetadata({ id: renTermId, updated_at: ts, created_by: 'me' }),
+      ...createSyncMetadata({ id: renTermId, updated_at: ts, created_by: BASE_IDS.memberOwner }),
       title: 'Term Life Insurance Premium',
       category_id: BASE_IDS.catInsTerm,
       account_id: BASE_IDS.accBank,
@@ -323,7 +359,7 @@ export function buildSampleData(referenceDate: Date = new Date()): {
       is_sample: 1,
     },
     {
-      ...createSyncMetadata({ id: renVehicleInsId, updated_at: ts, created_by: 'me' }),
+      ...createSyncMetadata({ id: renVehicleInsId, updated_at: ts, created_by: BASE_IDS.memberOwner }),
       title: 'Comprehensive Vehicle Insurance',
       category_id: BASE_IDS.catInsVehicle,
       account_id: BASE_IDS.accCard,
@@ -343,7 +379,7 @@ export function buildSampleData(referenceDate: Date = new Date()): {
 
   const transactions: Transaction[] = [
     {
-      ...createSyncMetadata({ id: '40000000-0000-4000-8000-000000000001', updated_at: ts, created_by: 'me' }),
+      ...createSyncMetadata({ id: '40000000-0000-4000-8000-000000000001', updated_at: ts, created_by: BASE_IDS.memberOwner }),
       account_id: BASE_IDS.accBank,
       category_id: BASE_IDS.catSalary,
       type: 'income',
@@ -356,7 +392,7 @@ export function buildSampleData(referenceDate: Date = new Date()): {
       is_sample: 1,
     },
     {
-      ...createSyncMetadata({ id: '40000000-0000-4000-8000-000000000002', updated_at: ts, created_by: 'spouse' }),
+      ...createSyncMetadata({ id: '40000000-0000-4000-8000-000000000002', updated_at: ts, created_by: secondMemberId }),
       account_id: BASE_IDS.accBank,
       category_id: BASE_IDS.catSalary,
       type: 'income',
@@ -369,7 +405,7 @@ export function buildSampleData(referenceDate: Date = new Date()): {
       is_sample: 1,
     },
     {
-      ...createSyncMetadata({ id: '40000000-0000-4000-8000-000000000003', updated_at: ts, created_by: 'me' }),
+      ...createSyncMetadata({ id: '40000000-0000-4000-8000-000000000003', updated_at: ts, created_by: BASE_IDS.memberOwner }),
       account_id: BASE_IDS.accBank,
       category_id: BASE_IDS.catHomeRent,
       type: 'expense',
@@ -382,7 +418,7 @@ export function buildSampleData(referenceDate: Date = new Date()): {
       is_sample: 1,
     },
     {
-      ...createSyncMetadata({ id: txCarInvoiceId, updated_at: ts, created_by: 'me' }),
+      ...createSyncMetadata({ id: txCarInvoiceId, updated_at: ts, created_by: BASE_IDS.memberOwner }),
       account_id: BASE_IDS.accCard,
       category_id: BASE_IDS.catAutoService,
       type: 'expense',
@@ -395,7 +431,7 @@ export function buildSampleData(referenceDate: Date = new Date()): {
       is_sample: 1,
     },
     {
-      ...createSyncMetadata({ id: '40000000-0000-4000-8000-000000000005', updated_at: ts, created_by: 'spouse' }),
+      ...createSyncMetadata({ id: '40000000-0000-4000-8000-000000000005', updated_at: ts, created_by: secondMemberId }),
       account_id: BASE_IDS.accUpi,
       category_id: BASE_IDS.catHomeGroceries,
       type: 'expense',
@@ -408,7 +444,7 @@ export function buildSampleData(referenceDate: Date = new Date()): {
       is_sample: 1,
     },
     {
-      ...createSyncMetadata({ id: '40000000-0000-4000-8000-000000000006', updated_at: ts, created_by: 'me' }),
+      ...createSyncMetadata({ id: '40000000-0000-4000-8000-000000000006', updated_at: ts, created_by: BASE_IDS.memberOwner }),
       account_id: BASE_IDS.accCard,
       category_id: BASE_IDS.catTravelFlights,
       type: 'expense',
@@ -421,7 +457,7 @@ export function buildSampleData(referenceDate: Date = new Date()): {
       is_sample: 1,
     },
     {
-      ...createSyncMetadata({ id: '40000000-0000-4000-8000-000000000007', updated_at: ts, created_by: 'spouse' }),
+      ...createSyncMetadata({ id: '40000000-0000-4000-8000-000000000007', updated_at: ts, created_by: secondMemberId }),
       account_id: BASE_IDS.accCard,
       category_id: BASE_IDS.catTravelHotels,
       type: 'expense',
@@ -434,7 +470,7 @@ export function buildSampleData(referenceDate: Date = new Date()): {
       is_sample: 1,
     },
     {
-      ...createSyncMetadata({ id: '40000000-0000-4000-8000-000000000008', updated_at: ts, created_by: 'me' }),
+      ...createSyncMetadata({ id: '40000000-0000-4000-8000-000000000008', updated_at: ts, created_by: BASE_IDS.memberOwner }),
       account_id: BASE_IDS.accUpi,
       category_id: BASE_IDS.catTravelFood,
       type: 'expense',
@@ -447,7 +483,7 @@ export function buildSampleData(referenceDate: Date = new Date()): {
       is_sample: 1,
     },
     {
-      ...createSyncMetadata({ id: '40000000-0000-4000-8000-000000000009', updated_at: ts, created_by: 'spouse' }),
+      ...createSyncMetadata({ id: '40000000-0000-4000-8000-000000000009', updated_at: ts, created_by: secondMemberId }),
       account_id: BASE_IDS.accCash,
       category_id: BASE_IDS.catTravelLocal,
       type: 'expense',
@@ -460,7 +496,7 @@ export function buildSampleData(referenceDate: Date = new Date()): {
       is_sample: 1,
     },
     {
-      ...createSyncMetadata({ id: '40000000-0000-4000-8000-000000000010', updated_at: ts, created_by: 'me' }),
+      ...createSyncMetadata({ id: '40000000-0000-4000-8000-000000000010', updated_at: ts, created_by: BASE_IDS.memberOwner }),
       account_id: BASE_IDS.accUpi,
       category_id: BASE_IDS.catAutoFuel,
       type: 'expense',
@@ -473,7 +509,7 @@ export function buildSampleData(referenceDate: Date = new Date()): {
       is_sample: 1,
     },
     {
-      ...createSyncMetadata({ id: '40000000-0000-4000-8000-000000000011', updated_at: ts, created_by: 'spouse' }),
+      ...createSyncMetadata({ id: '40000000-0000-4000-8000-000000000011', updated_at: ts, created_by: secondMemberId }),
       account_id: BASE_IDS.accUpi,
       category_id: BASE_IDS.catHealthMeds,
       type: 'expense',
@@ -489,7 +525,7 @@ export function buildSampleData(referenceDate: Date = new Date()): {
       ...createSyncMetadata({
         id: '40000000-0000-4000-8000-000000000012',
         updated_at: ts,
-        created_by: 'me',
+        created_by: BASE_IDS.memberOwner,
         visibility: 'private',
       }),
       account_id: BASE_IDS.accCard,
@@ -507,7 +543,7 @@ export function buildSampleData(referenceDate: Date = new Date()): {
 
   const attachments: Attachment[] = [
     {
-      ...createSyncMetadata({ id: '50000000-0000-4000-8000-000000000001', updated_at: ts, created_by: 'me' }),
+      ...createSyncMetadata({ id: '50000000-0000-4000-8000-000000000001', updated_at: ts, created_by: BASE_IDS.memberOwner }),
       title: 'Family Floater Medical Policy PDF',
       attachment_type: 'policy',
       linked_entity_type: 'renewal',
@@ -521,7 +557,7 @@ export function buildSampleData(referenceDate: Date = new Date()): {
       is_sample: 1,
     },
     {
-      ...createSyncMetadata({ id: '50000000-0000-4000-8000-000000000002', updated_at: ts, created_by: 'me' }),
+      ...createSyncMetadata({ id: '50000000-0000-4000-8000-000000000002', updated_at: ts, created_by: BASE_IDS.memberOwner }),
       title: 'Car Service Invoice — Dec 2026',
       attachment_type: 'invoice',
       linked_entity_type: 'transaction',
@@ -535,7 +571,7 @@ export function buildSampleData(referenceDate: Date = new Date()): {
       is_sample: 1,
     },
     {
-      ...createSyncMetadata({ id: '50000000-0000-4000-8000-000000000003', updated_at: ts, created_by: 'me' }),
+      ...createSyncMetadata({ id: '50000000-0000-4000-8000-000000000003', updated_at: ts, created_by: BASE_IDS.memberOwner }),
       title: 'Term Life Insurance Schedule',
       attachment_type: 'policy',
       linked_entity_type: 'renewal',
@@ -550,7 +586,7 @@ export function buildSampleData(referenceDate: Date = new Date()): {
     },
   ];
 
-  return { accounts: buildSampleAccounts(ts), transactions, recurring_renewals, attachments };
+  return { accounts: buildSampleAccounts(ts, secondMemberId), transactions, recurring_renewals, attachments };
 }
 
 /**

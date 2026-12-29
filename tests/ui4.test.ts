@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { buildBaseCatalog, buildSampleAccounts, buildSampleData } from '../src/db/seedData';
+import { BASE_IDS, buildBaseCatalog, buildSampleAccounts, buildSampleData } from '../src/db/seedData';
 import type { Account, Attachment, RecurringRenewal } from '../src/types/domain';
 import {
   applyAttachmentRestore,
@@ -26,7 +26,7 @@ function renewal(partial: Partial<RecurringRenewal>): RecurringRenewal {
   return {
     id: 'r1',
     household_id: 'h1',
-    created_by: 'me',
+    created_by: BASE_IDS.memberOwner,
     updated_at: '2026-01-01T00:00:00.000Z',
     is_deleted: 0,
     visibility: 'shared',
@@ -146,7 +146,7 @@ describe('UI-4 edit metadata rules', () => {
     const existing: Attachment = {
       id: 'v1',
       household_id: 'h1',
-      created_by: 'spouse',
+      created_by: BASE_IDS.memberSecond,
       updated_at: '2026-01-01T00:00:00.000Z',
       is_deleted: 0,
       visibility: 'private',
@@ -180,7 +180,7 @@ describe('UI-4 edit metadata rules', () => {
       '2026-12-30T10:00:00.000Z'
     );
     assert.equal(updated.id, 'v1');
-    assert.equal(updated.created_by, 'spouse');
+    assert.equal(updated.created_by, BASE_IDS.memberSecond);
     assert.equal(updated.is_sample, 1);
     assert.equal(updated.local_file_uri, 'file:///vault/policy.pdf');
     assert.equal(applyAttachmentRestore({ ...existing, is_deleted: 1 }, 'x').is_deleted, 0);

@@ -1,8 +1,17 @@
-export type MemberKey = 'me' | 'spouse';
+/**
+ * Member identity (M1): a household member's UUID (`household_members.id`).
+ * The legacy fixed keys 'me' | 'spouse' were retired in schema v2; existing
+ * installs and v1 backups are migrated by mapping them to member UUIDs.
+ */
+export type MemberId = string;
+/** Roles (decision D-2). Exactly one active owner per household. */
+export type MemberRole = 'owner' | 'admin' | 'member' | 'viewer';
+export type MemberStatus = 'active' | 'removed';
 /** Device-only appearance choice (DESIGN.md §4.1); never synced. */
 export type ThemePreference = 'system' | 'light' | 'dark';
 export type Visibility = 'shared' | 'private';
-export type FilterScope = 'combined' | 'me' | 'spouse';
+/** 'combined' (shared only, D-7) or a member UUID for that member's view. */
+export type FilterScope = 'combined' | MemberId;
 
 export type AccountType = 'bank' | 'credit_card' | 'cash' | 'upi';
 export type CategoryKind = 'income' | 'expense';
@@ -18,7 +27,7 @@ export type LinkedEntityType = 'transaction' | 'renewal';
 export interface SyncMetadata {
   id: string; // Client-generated UUID (never auto-increment integers)
   household_id: string; // Default 'local-household' in Phase 1
-  created_by: MemberKey; // 'me' | 'spouse'
+  created_by: MemberId; // household_members.id (UUID)
   updated_at: string; // ISO UTC timestamp
   is_deleted: 0 | 1; // Soft-delete flag (0 = active, 1 = deleted)
   visibility: Visibility; // 'shared' | 'private'
@@ -31,9 +40,14 @@ export interface Household extends SyncMetadata {
 }
 
 export interface HouseholdMember extends SyncMetadata {
-  member_key: MemberKey;
   display_name: string;
-  role: 'owner' | 'partner';
+  role: MemberRole;
+  status: MemberStatus;
+  /** Avatar colour from the member palette (src/utils/members.ts). */
+  color: string;
+  joined_at: string; // ISO UTC
+  /** Future Supabase auth link (M2); always null in M1 local-only model. */
+  auth_user_id: string | null;
 }
 
 export interface Account extends SyncMetadata {
@@ -99,7 +113,8 @@ export interface Attachment extends SyncMetadata {
 /** Device-only preferences (stored locally in KV store, never synced as financial rows). */
 export interface DevicePreferences {
   last_used_account_id: string | null;
-  active_member_key: MemberKey;
+  /** Who is holding this device (device-only, not an identity). */
+  active_member_id: MemberId;
   biometric_lock_enabled: boolean;
   has_initialized_seed: boolean;
   /** UI-4/D4: first-run onboarding completed or skipped (device-only). */
@@ -152,6 +167,10 @@ export interface DashboardMetrics {
 }
 
 export const DEFAULT_HOUSEHOLD_ID = 'local-household';
+/** Stable id of the seeded owner member; legacy 'me' migrates to this. */
+export const DEFAULT_OWNER_MEMBER_ID = '00000000-0000-4000-8000-000000000001';
+/** Stable id of the legacy second member; legacy 'spouse' migrates to this. */
+export const DEFAULT_SECOND_MEMBER_ID = '00000000-0000-4000-8000-000000000002';
 
 export const CURRENCY_OPTIONS: CurrencyOption[] = [
   { code: 'INR', symbol: '₹', label: 'Indian Rupee (INR)', locale: 'en-IN' },

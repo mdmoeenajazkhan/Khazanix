@@ -97,7 +97,7 @@ export function RenewalFormSheet({
         await updateRenewal({ id: editing.id, ...fields });
         toast.showToast({ message: 'Renewal updated' });
       } else {
-        await createRenewal({ created_by: prefs.active_member_key, ...fields });
+        await createRenewal({ created_by: prefs.active_member_id, ...fields });
         toast.showToast({ message: 'Renewal added' });
       }
       onClose();

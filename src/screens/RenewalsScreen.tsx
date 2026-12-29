@@ -104,7 +104,7 @@ export function RenewalsScreen({
         paidDate: todayIsoDate(),
         createTransaction: createTxOnPay,
         accountId: payAccountId || undefined,
-        createdBy: prefs.active_member_key,
+        createdBy: prefs.active_member_id,
       });
       setPayTarget(null);
       showToast({

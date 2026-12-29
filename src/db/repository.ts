@@ -7,7 +7,9 @@ import type {
   DatabaseSnapshot,
   DevicePreferences,
   LinkedEntityType,
-  MemberKey,
+  HouseholdMember,
+  MemberId,
+  MemberRole,
   RecurringRenewal,
   RenewalFrequency,
   Transaction,
@@ -25,7 +27,7 @@ export interface CreateTransactionInput {
   notes?: string | null;
   trip_tag?: string | null;
   renewal_id?: string | null;
-  created_by: MemberKey;
+  created_by: MemberId;
   visibility?: Visibility;
 }
 
@@ -53,7 +55,7 @@ export interface CreateRenewalInput {
   provider?: string | null;
   policy_number?: string | null;
   notes?: string | null;
-  created_by: MemberKey;
+  created_by: MemberId;
   visibility?: Visibility;
 }
 
@@ -83,7 +85,7 @@ export interface CreateAttachmentInput {
   provider?: string | null;
   policy_number?: string | null;
   notes?: string | null;
-  created_by: MemberKey;
+  created_by: MemberId;
   visibility?: Visibility;
 }
 
@@ -108,7 +110,7 @@ export interface CreateAccountInput {
   institution?: string | null;
   opening_balance?: number;
   last4?: string | null;
-  created_by: MemberKey;
+  created_by: MemberId;
   visibility?: Visibility;
 }
 
@@ -117,7 +119,7 @@ export interface MarkRenewalPaidOptions {
   paidDate: string;
   createTransaction: boolean;
   accountId?: string;
-  createdBy: MemberKey;
+  createdBy: MemberId;
 }
 
 /**
@@ -135,7 +137,21 @@ export interface KhazanixRepository {
     currency_code?: string;
     currency_symbol?: string;
   }): Promise<void>;
-  updateMemberName(memberKey: MemberKey, displayName: string): Promise<void>;
+  /**
+   * M1 members (local only; invites are M3). `actorId` is the active
+   * member on this device: only owner/admin may add/change/remove, roles
+   * are owner/admin/member/viewer with exactly one owner (D-2), and a
+   * removed member is soft-deleted with their entries left attributed.
+   */
+  addMember(input: { name: string; role: Exclude<MemberRole, 'owner'>; actorId: MemberId }): Promise<HouseholdMember>;
+  updateMember(input: {
+    id: MemberId;
+    actorId: MemberId;
+    display_name?: string;
+    role?: MemberRole;
+  }): Promise<HouseholdMember>;
+  removeMember(input: { id: MemberId; actorId: MemberId }): Promise<void>;
+  updateMemberName(memberId: MemberId, displayName: string): Promise<void>;
 
   createAccount(input: CreateAccountInput): Promise<Account>;
 

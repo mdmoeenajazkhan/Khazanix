@@ -1,17 +1,21 @@
 import {
   DEFAULT_HOUSEHOLD_ID,
+  DEFAULT_OWNER_MEMBER_ID,
   type Account,
   type BackupPayload,
   type Category,
   type DatabaseSnapshot,
-  type MemberKey,
+  type HouseholdMember,
+  type MemberId,
   type SyncMetadata,
   type Transaction,
   type Visibility,
 } from '../types/domain';
 import { getCategoryDisplayName } from './finance';
+import { migrateLegacySnapshot } from './members';
 
-export const BACKUP_SCHEMA_VERSION = 1;
+/** v2 = M1 member-UUID attribution. v1 backups ('me'/'spouse') still import. */
+export const BACKUP_SCHEMA_VERSION = 2;
 
 export function nowIsoUtc(): string {
   return new Date().toISOString();
@@ -20,7 +24,7 @@ export function nowIsoUtc(): string {
 export function createSyncMetadata(params: {
   id: string;
   household_id?: string;
-  created_by?: MemberKey;
+  created_by?: MemberId;
   visibility?: Visibility;
   updated_at?: string;
   is_deleted?: 0 | 1;
@@ -28,7 +32,7 @@ export function createSyncMetadata(params: {
   return {
     id: params.id,
     household_id: params.household_id ?? DEFAULT_HOUSEHOLD_ID,
-    created_by: params.created_by ?? 'me',
+    created_by: params.created_by ?? DEFAULT_OWNER_MEMBER_ID,
     updated_at: params.updated_at ?? nowIsoUtc(),
     is_deleted: params.is_deleted ?? 0,
     visibility: params.visibility ?? 'shared',
@@ -109,10 +113,12 @@ export function escapeCsvCell(value: string | number | null | undefined): string
 export function serializeTransactionsToCsv(
   transactions: Transaction[],
   accounts: Account[],
-  categories: Category[]
+  categories: Category[],
+  members: HouseholdMember[] = []
 ): string {
   const accountMap = new Map(accounts.map((a) => [a.id, a]));
   const categoryMap = new Map(categories.map((c) => [c.id, c]));
+  const memberMap = new Map(members.map((m) => [m.id, m.display_name]));
 
   const headers = [
     'id',
@@ -141,7 +147,7 @@ export function serializeTransactionsToCsv(
       getCategoryDisplayName(tx.category_id, categoryMap),
       accountMap.get(tx.account_id)?.name ?? 'Unknown',
       tx.trip_tag ?? '',
-      tx.created_by,
+      memberMap.get(tx.created_by) ?? tx.created_by,
       tx.visibility,
       tx.notes ?? '',
       tx.updated_at,
@@ -183,7 +189,7 @@ function isRecordWithSyncMeta(item: unknown): item is SyncMetadata {
     typeof r.id === 'string' &&
     r.id.length > 0 &&
     typeof r.household_id === 'string' &&
-    (r.created_by === 'me' || r.created_by === 'spouse') &&
+    typeof r.created_by === 'string' && r.created_by.length > 0 &&
     typeof r.updated_at === 'string' &&
     (r.is_deleted === 0 || r.is_deleted === 1) &&
     (r.visibility === 'shared' || r.visibility === 'private')
@@ -191,7 +197,8 @@ function isRecordWithSyncMeta(item: unknown): item is SyncMetadata {
 }
 
 /**
- * Strictly validates a parsed JSON backup before importing into SQLite.
+ * Strictly validates a parsed JSON backup before importing. Accepts
+ * schema v1 (legacy me/spouse, migrated on the way in) and v2 (M1).
  */
 export function validateBackupPayload(input: unknown): BackupPayload {
   if (!input || typeof input !== 'object') {
@@ -200,6 +207,11 @@ export function validateBackupPayload(input: unknown): BackupPayload {
   const obj = input as Record<string, unknown>;
   if (typeof obj.schema_version !== 'number') {
     throw new Error('Invalid backup file: missing numeric schema_version.');
+  }
+  if (obj.schema_version < 1 || obj.schema_version > BACKUP_SCHEMA_VERSION) {
+    throw new Error(
+      `Unsupported backup schema_version ${obj.schema_version}; this app reads up to v${BACKUP_SCHEMA_VERSION}.`
+    );
   }
   if (!obj.tables || typeof obj.tables !== 'object') {
     throw new Error('Invalid backup file: missing tables object.');
@@ -218,5 +230,9 @@ export function validateBackupPayload(input: unknown): BackupPayload {
     }
   }
 
-  return obj as unknown as BackupPayload;
+  // M1: v1 backups carry created_by 'me'/'spouse' and partner roles;
+  // migrate to member UUIDs before anything merges them.
+  const payload = obj as unknown as BackupPayload;
+  const { snapshot } = migrateLegacySnapshot(payload.tables);
+  return { ...payload, schema_version: BACKUP_SCHEMA_VERSION, tables: snapshot };
 }

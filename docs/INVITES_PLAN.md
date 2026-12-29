@@ -1,12 +1,15 @@
 # Invite Members — Audit & Phased Plan
 
-**Status:** Planned — **not implemented**. No invite, account, or multi-device
-membership exists in the app today.
+**Status:** **M1 implemented** (N-member local model, schema v2). No invite,
+account, or multi-device membership exists yet — members share one device
+until M2 (auth/sync) and M3 (invites).
 **User story:** "As a Primary user I should be able to add or invite members
 via invite."
 **Date:** 2026-12-30 · **Baseline:** v0.2.0 (fixed two-member, local-only)
 
-Today Khazanix is a **fixed two-person, single-device** app. A real invite
+At audit time (v0.2.0) Khazanix was a **fixed two-person, single-device**
+app; §1 records that baseline. M1 has since generalised the member model
+locally. A real invite
 (another person, on their own phone, accepting and seeing shared data) is
 inseparable from Phase 2 Supabase auth + sync — there is no identity, no
 server, and no way for a second device to receive anything. The work
@@ -163,7 +166,7 @@ migration (dropping `me/spouse` CHECKs) is needed under every option.
 
 ## 4. Phased plan (Option C)
 
-### Phase M1 — N-member local model (no backend) · Size: M
+### Phase M1 — N-member local model (no backend) · Size: M · ✅ Implemented
 
 *Ships without a Supabase account.*
 
@@ -203,6 +206,16 @@ data/attribution intact and no forced onboarding; owner can add a third
 member locally and scope/filter/attribute entries to them; private entries
 stay hidden outside their owner's scope at every surface; local-only use
 still works fully offline with no account.
+
+**M1 as shipped:** schema v2 table-rebuild migration (FK-off transaction,
+`me`→owner UUID / `spouse`→second-member UUID, `partner`→`member`,
+`status`/`color`/`joined_at`/`auth_user_id` columns), web `localStorage`
+and v1-backup migration via `src/utils/members.ts`, backup schema v2,
+Settings → Members (add/rename/role/remove/set-active, owner/admin gated),
+viewer read-only gating in UI + repository author guard, dynamic
+Combined + per-member scopes, onboarding owner + optional second member,
+per-member avatar colours, ADR-002. Decisions D-2/D-4/D-7 decided by the
+owner 2026-12-30 (see §6). Device/Expo Go verification still owed.
 
 ### Phase M2 — Accounts + household linking (Supabase foundation) · Size: L
 
@@ -293,20 +306,21 @@ abuse limits verified under test.
 
 ---
 
-## 6. Owner decisions — OPEN
+## 6. Owner decisions
 
-None of these are decided yet. Recommendations are the plan author's, for
-the owner to accept or change before the phase that needs them.
+D-2, D-4 and D-7 were **decided by the owner on 2026-12-30** (accepting the
+recommendations) and are implemented in M1. The rest remain open for the
+phase that needs them.
 
 | # | Decision | Recommendation | Needed by |
 |---|---|---|---|
 | D-1 | Invite channel + auth method: share link/code vs email invite; email OTP/magic link vs Google OAuth vs phone OTP | Link + code (WhatsApp-friendly, no email infra); email magic-link/OTP auth | M2 (auth), M3 (channel) |
-| D-2 | Roles: owner/partner only, or owner/admin/member/viewer | Owner/admin/member/viewer — viewer matters for parents/CA access | M1 |
+| D-2 | Roles: owner/partner only, or owner/admin/member/viewer | ✅ **Decided 2026-12-30:** owner/admin/member/viewer, exactly one owner, only owner/admin manage members | M1 |
 | D-3 | Limits: max members per household, invite expiry, pending-invite cap | Max 10 members, 7-day expiry, ≤10 pending | M3 |
-| D-4 | Spouse migration: existing `spouse` becomes a normal member (renameable/removable), no special semantics | Yes | M1 |
+| D-4 | Spouse migration: existing `spouse` becomes a normal member (renameable/removable), no special semantics | ✅ **Decided 2026-12-30:** yes, normal member | M1 |
 | D-5 | Supabase ownership: project/org, region, free vs paid tier, service-role key custody (never in repo/app) | Owner-held project | M2 |
 | D-6 | Sign-out / removal: keep local copy (offline-first) vs wipe | Keep, with clear copy | M2 |
-| D-7 | Combined scope with N members: "Combined = shared only, private hidden" (current D2 rule) | Keep | M1 |
+| D-7 | Combined scope with N members: "Combined = shared only, private hidden" (current D2 rule) | ✅ **Decided 2026-12-30:** keep — Combined hides everyone's private entries | M1 |
 
 ---
 
@@ -351,7 +365,7 @@ the owner to accept or change before the phase that needs them.
 - End-to-end encryption of synced data; encrypted backups (separate
   roadmap item).
 - Budgets/goals per member (M4 candidate, not committed).
-- Any change to current v0.2.0 behaviour — this document is a plan only.
+- (Historical, pre-M1) any change to v0.2.0 behaviour under the plan-only PR.
 
 ---
 

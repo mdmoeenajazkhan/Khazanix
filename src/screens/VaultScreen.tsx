@@ -75,7 +75,7 @@ export function VaultScreen({
     updateAttachment,
     deleteAttachment,
     restoreAttachment,
-    getMemberLabel,
+    getMemberLabel, getMemberColor,
   } = useAppData();
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
@@ -161,7 +161,7 @@ export function VaultScreen({
         provider: provider.trim() || null,
         policy_number: policyNumber.trim() || null,
         notes: notes.trim() || null,
-        created_by: prefs.active_member_key,
+        created_by: prefs.active_member_id,
         visibility,
       });
       setAddOpen(false);
@@ -350,7 +350,7 @@ export function VaultScreen({
                   {renderBadges(item)}
                 </View>
                 <View style={styles.ownerWrap}>
-                  <Avatar name={getMemberLabel(item.created_by)} memberKey={item.created_by} size={30} />
+                  <Avatar name={getMemberLabel(item.created_by)} color={getMemberColor(item.created_by)} size={30} />
                   <Text style={styles.ownerLabel}>{getMemberLabel(item.created_by)}</Text>
                 </View>
               </Pressable>
@@ -411,7 +411,7 @@ export function VaultScreen({
             <View style={styles.ownerRow}>
               <Avatar
                 name={getMemberLabel(selectedLive.created_by)}
-                memberKey={selectedLive.created_by}
+                color={getMemberColor(selectedLive.created_by)}
                 size={32}
               />
               <Text style={styles.metaText}>

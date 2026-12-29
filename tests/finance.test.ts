@@ -61,9 +61,9 @@ describe('finance utilities', () => {
 
     // Combined hides soft-deleted AND both members' private entries (D2/UI-3).
     assert.equal(filterByScope(modified, 'combined').length, transactions.length - 2);
-    assert.ok(filterByScope(modified, 'me').every((t) => t.created_by === 'me' && t.is_deleted === 0));
+    assert.ok(filterByScope(modified, BASE_IDS.memberOwner).every((t) => t.created_by === BASE_IDS.memberOwner && t.is_deleted === 0));
     assert.ok(
-      filterByScope(modified, 'spouse').every((t) => t.created_by === 'spouse' && t.is_deleted === 0)
+      filterByScope(modified, BASE_IDS.memberSecond).every((t) => t.created_by === BASE_IDS.memberSecond && t.is_deleted === 0)
     );
   });
 

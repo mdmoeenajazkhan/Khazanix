@@ -63,7 +63,7 @@ export function DashboardScreen({ onOpenSettings, onQuickAdd, onOpenLedgerCatego
     currencyCode,
     hasSampleData,
     clearSampleData,
-    getMemberLabel,
+    getMemberLabel, getMemberColor,
   } = useAppData();
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
@@ -417,7 +417,7 @@ export function DashboardScreen({ onOpenSettings, onQuickAdd, onOpenLedgerCatego
               title={tx.title}
               subtitle={`${getCategoryDisplayName(tx.category_id, categoryMap)} · ${formatShortDate(tx.occurred_at)}`}
               leading={
-                <Avatar name={getMemberLabel(tx.created_by)} memberKey={tx.created_by} size={32} />
+                <Avatar name={getMemberLabel(tx.created_by)} color={getMemberColor(tx.created_by)} size={32} />
               }
               trailing={
                 <View style={styles.recentTrailing}>

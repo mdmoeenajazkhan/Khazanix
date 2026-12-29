@@ -54,7 +54,7 @@ async function writeAndShareTextFile(
 
 export async function exportJsonBackup(
   snapshot: DatabaseSnapshot,
-  appVersion = '0.1.0'
+  appVersion = '0.2.0'
 ): Promise<{ fileName: string; shared: boolean }> {
   const payload = buildBackupPayload(snapshot, appVersion);
   const fileName = `khazanix-backup-${fileDateStamp()}.json`;
@@ -68,7 +68,8 @@ export async function exportTransactionsCsv(
   const csv = serializeTransactionsToCsv(
     snapshot.transactions,
     snapshot.accounts,
-    snapshot.categories
+    snapshot.categories,
+    snapshot.household_members
   );
   const fileName = `khazanix-transactions-${fileDateStamp()}.csv`;
   return writeAndShareTextFile(fileName, csv, 'text/csv', 'Export Khazanix Transactions (CSV)');

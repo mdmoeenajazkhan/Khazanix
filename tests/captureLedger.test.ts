@@ -20,7 +20,7 @@ import {
 
 const meta = {
   household_id: 'local-household',
-  created_by: 'me' as const,
+  created_by: BASE_IDS.memberOwner,
   updated_at: '2026-12-01T00:00:00.000Z',
   is_deleted: 0 as const,
   visibility: 'shared' as const,
@@ -58,16 +58,16 @@ describe('UI-3 private visibility (D2)', () => {
   const rows = [
     tx({ id: 'me-shared', type: 'expense', amount: 100, occurred_at: '2026-12-01' }),
     tx({ id: 'me-private', type: 'expense', amount: 200, occurred_at: '2026-12-01', visibility: 'private' }),
-    tx({ id: 'sp-shared', type: 'expense', amount: 400, occurred_at: '2026-12-01', created_by: 'spouse' }),
-    tx({ id: 'sp-private', type: 'expense', amount: 800, occurred_at: '2026-12-01', created_by: 'spouse', visibility: 'private' }),
+    tx({ id: 'sp-shared', type: 'expense', amount: 400, occurred_at: '2026-12-01', created_by: BASE_IDS.memberSecond }),
+    tx({ id: 'sp-private', type: 'expense', amount: 800, occurred_at: '2026-12-01', created_by: BASE_IDS.memberSecond, visibility: 'private' }),
     tx({ id: 'me-deleted-private', type: 'expense', amount: 1600, occurred_at: '2026-12-01', visibility: 'private', is_deleted: 1 }),
   ];
 
   it('hides both members’ private entries in Combined, shows owner’s in own scope', () => {
     assert.deepEqual(filterByScope(rows, 'combined').map((t) => t.id), ['me-shared', 'sp-shared']);
-    assert.deepEqual(filterByScope(rows, 'me').map((t) => t.id), ['me-shared', 'me-private']);
-    assert.deepEqual(filterByScope(rows, 'spouse').map((t) => t.id), ['sp-shared', 'sp-private']);
-    assert.equal(isVisibleInScope(rows[1], 'spouse'), false);
+    assert.deepEqual(filterByScope(rows, BASE_IDS.memberOwner).map((t) => t.id), ['me-shared', 'me-private']);
+    assert.deepEqual(filterByScope(rows, BASE_IDS.memberSecond).map((t) => t.id), ['sp-shared', 'sp-private']);
+    assert.equal(isVisibleInScope(rows[1], BASE_IDS.memberSecond), false);
     assert.equal(isVisibleInScope(rows[3], 'combined'), false);
   });
 
@@ -76,21 +76,21 @@ describe('UI-3 private visibility (D2)', () => {
     const gift = sample.transactions.find((t) => t.visibility === 'private');
     assert.ok(gift);
     assert.equal(filterByScope(sample.transactions, 'combined').some((t) => t.id === gift.id), false);
-    assert.equal(filterByScope(sample.transactions, 'spouse').some((t) => t.id === gift.id), false);
-    assert.equal(filterByScope(sample.transactions, 'me').some((t) => t.id === gift.id), true);
+    assert.equal(filterByScope(sample.transactions, BASE_IDS.memberSecond).some((t) => t.id === gift.id), false);
+    assert.equal(filterByScope(sample.transactions, BASE_IDS.memberOwner).some((t) => t.id === gift.id), true);
   });
 
   it('metrics and balances respect the same visibility filter', () => {
     const metrics = computeDashboardMetrics(rows, [], categories, 'combined', new Date(2026, 11, 30));
     assert.equal(metrics.totalExpenses, 500);
-    const meMetrics = computeDashboardMetrics(rows, [], categories, 'me', new Date(2026, 11, 30));
+    const meMetrics = computeDashboardMetrics(rows, [], categories, BASE_IDS.memberOwner, new Date(2026, 11, 30));
     assert.equal(meMetrics.totalExpenses, 300);
 
     const combined = computeAccountBalances(accounts, rows, 'combined');
     assert.equal(combined[0].balance, 100000 - 500);
-    const mine = computeAccountBalances(accounts, rows, 'me');
+    const mine = computeAccountBalances(accounts, rows, BASE_IDS.memberOwner);
     assert.equal(mine[0].balance, 100000 - 300);
-    const spouse = computeAccountBalances(accounts, rows, 'spouse');
+    const spouse = computeAccountBalances(accounts, rows, BASE_IDS.memberSecond);
     assert.equal(spouse[0].balance, 100000 - 1200);
   });
 });
@@ -100,21 +100,21 @@ describe('UI-3 capture helpers', () => {
     tx({ id: '1', type: 'expense', amount: 100, occurred_at: '2026-12-20', category_id: 'cat-dining', title: 'Cafe' }),
     tx({ id: '2', type: 'expense', amount: 100, occurred_at: '2026-12-25', category_id: 'cat-dining', title: 'Cafe' }),
     tx({ id: '3', type: 'expense', amount: 100, occurred_at: '2026-12-28', category_id: 'cat-auto', title: 'Petrol' }),
-    tx({ id: '4', type: 'expense', amount: 100, occurred_at: '2026-12-29', category_id: 'cat-dining', title: 'Dinner', visibility: 'private', created_by: 'spouse' }),
+    tx({ id: '4', type: 'expense', amount: 100, occurred_at: '2026-12-29', category_id: 'cat-dining', title: 'Dinner', visibility: 'private', created_by: BASE_IDS.memberSecond }),
     tx({ id: '5', type: 'income', amount: 100, occurred_at: '2026-12-29', category_id: 'cat-salary', title: 'Salary Dec' }),
   ];
 
   it('orders recent/frequent categories by frequency then recency, per member', () => {
-    assert.deepEqual(recentFrequentCategoryIds(rows, categories, 'expense', 'me'), ['cat-dining', 'cat-auto']);
-    assert.deepEqual(recentFrequentCategoryIds(rows, categories, 'income', 'me'), ['cat-salary']);
+    assert.deepEqual(recentFrequentCategoryIds(rows, categories, 'expense', BASE_IDS.memberOwner), ['cat-dining', 'cat-auto']);
+    assert.deepEqual(recentFrequentCategoryIds(rows, categories, 'income', BASE_IDS.memberOwner), ['cat-salary']);
     // Spouse's private dining habit does not leak into my ordering counts.
-    assert.deepEqual(recentFrequentCategoryIds(rows, categories, 'expense', 'spouse'), ['cat-dining']);
+    assert.deepEqual(recentFrequentCategoryIds(rows, categories, 'expense', BASE_IDS.memberSecond), ['cat-dining']);
   });
 
   it('suggests recent distinct titles, filtered by query', () => {
-    assert.deepEqual(recentTitleSuggestions(rows, 'me'), ['Salary Dec', 'Petrol', 'Cafe']);
-    assert.deepEqual(recentTitleSuggestions(rows, 'me', 'caf'), ['Cafe']);
-    assert.deepEqual(recentTitleSuggestions(rows, 'spouse'), ['Dinner']);
+    assert.deepEqual(recentTitleSuggestions(rows, BASE_IDS.memberOwner), ['Salary Dec', 'Petrol', 'Cafe']);
+    assert.deepEqual(recentTitleSuggestions(rows, BASE_IDS.memberOwner, 'caf'), ['Cafe']);
+    assert.deepEqual(recentTitleSuggestions(rows, BASE_IDS.memberSecond), ['Dinner']);
   });
 
   it('falls back to the category name when title is empty', () => {
@@ -162,7 +162,7 @@ describe('UI-3 ledger grouping and filters', () => {
 describe('UI-3 edit/restore metadata rules', () => {
   const existing = tx({
     id: 'tx-1', type: 'expense', amount: 999, occurred_at: '2026-12-01',
-    title: 'Old', created_by: 'spouse', visibility: 'private', is_sample: 1,
+    title: 'Old', created_by: BASE_IDS.memberSecond, visibility: 'private', is_sample: 1,
     renewal_id: 'ren-1', updated_at: '2026-12-01T00:00:00.000Z',
   });
 
@@ -174,7 +174,7 @@ describe('UI-3 edit/restore metadata rules', () => {
     }, '2026-12-30T00:00:00.000Z');
     assert.equal(updated.id, 'tx-1');
     assert.equal(updated.household_id, existing.household_id);
-    assert.equal(updated.created_by, 'spouse');
+    assert.equal(updated.created_by, BASE_IDS.memberSecond);
     assert.equal(updated.is_deleted, 0);
     assert.equal(updated.is_sample, 1);
     assert.equal(updated.renewal_id, 'ren-1');

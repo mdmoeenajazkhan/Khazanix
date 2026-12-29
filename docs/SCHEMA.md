@@ -1,7 +1,7 @@
 # Database Schema — Khazanix
 
 This document is the source of truth for parity between:
-- **Local SQLite:** [`src/db/schema.ts`](../src/db/schema.ts) (`expo-sqlite`, version `1`)
+- **Local SQLite:** [`src/db/schema.ts`](../src/db/schema.ts) (`expo-sqlite`, version `2` — M1 N-member local model; v1 was the fixed `me`/`spouse` schema)
 - **Cloud PostgreSQL + RLS Draft:** [`supabase/migrations/001_init.sql`](../supabase/migrations/001_init.sql)
 
 ## Shared Sync Metadata Columns (Required on Every Table)
@@ -9,7 +9,7 @@ This document is the source of truth for parity between:
 |---|---|---|---|
 | `id` | `TEXT` | `uuid` | PRIMARY KEY, client-generated UUID v4 |
 | `household_id` | `TEXT` | `uuid` | NOT NULL (`'local-household'` in Phase 1) |
-| `created_by` | `TEXT` | `text` | NOT NULL, `CHECK IN ('me', 'spouse')` |
+| `created_by` | `TEXT` | `uuid` | NOT NULL, `household_members.id` of the author (member UUID since schema v2/M1) |
 | `updated_at` | `TEXT` | `timestamptz` | NOT NULL, ISO 8601 UTC timestamp |
 | `is_deleted` | `INTEGER` | `smallint` | NOT NULL DEFAULT `0`, `CHECK IN (0, 1)` |
 | `visibility` | `TEXT` | `text` | NOT NULL DEFAULT `'shared'`, `CHECK IN ('shared', 'private')` |
@@ -26,11 +26,23 @@ Stores top-level household metadata and display currency.
 - Postgres-only: `owner_user_id` (`uuid`, references `auth.users(id)`)
 
 ### 2. `household_members`
-Maps `'me'` and `'spouse'` keys to editable display names (and Supabase Auth users in Phase 2).
-- `member_key` (`TEXT`, NOT NULL, `CHECK IN ('me', 'spouse')`, unique per `household_id`)
+One row per household member (M1 N-member local model, ADR-002). Identity is
+the row `id` (UUID); every record's `created_by` references it. Exactly one
+active `owner` per household. Removed members are soft-deleted
+(`is_deleted = 1`, `status = 'removed'`) and their entries stay attributed.
 - `display_name` (`TEXT`, NOT NULL)
-- `role` (`TEXT`, NOT NULL, `CHECK IN ('owner', 'partner')`)
-- Postgres-only: `auth_user_id` (`uuid`, references `auth.users(id)`)
+- `role` (`TEXT`, NOT NULL, `CHECK IN ('owner', 'admin', 'member', 'viewer')`, decision D-2)
+- `status` (`TEXT`, NOT NULL, `CHECK IN ('active', 'removed')`)
+- `color` (`TEXT`, NOT NULL, avatar palette hex)
+- `joined_at` (`TEXT`, NOT NULL, ISO UTC)
+- `auth_user_id` (`TEXT`/`uuid`, nullable — future Supabase Auth link, M2; always NULL in M1)
+
+Migration v2 rebuilds all 7 tables dropping the v1 `('me', 'spouse')` CHECKs,
+rewrites `created_by` `me` → owner member id / `spouse` → second member id,
+and maps role `partner` → `member` (D-4: the former fixed spouse is a normal
+member). Web `localStorage` snapshots and v1 JSON backups migrate the same
+way (`src/utils/members.ts`); backup `schema_version` is now `2`, v1 imports
+still accepted.
 
 ### 3. `accounts`
 Financial accounts used for transactions and renewals.
@@ -111,6 +123,7 @@ Receipts, invoices, insurance policies, and metadata notes linked to transaction
 - `(household_id, occurred_at DESC)` and `(trip_tag)` on `transactions`.
 - `(household_id, next_due_date ASC)` on `recurring_renewals`.
 - `(linked_entity_type, linked_entity_id)` on `attachments`.
+- `(household_id, status)` on `household_members`.
 
 ## Note on Local Device Preferences
-Device-only flags (`last_used_account_id`, `active_member_key`, `biometric_lock_enabled`, `has_initialized_seed`) are stored in `expo-sqlite/kv-store` (not a synced domain table).
+Device-only flags (`last_used_account_id`, `active_member_id`, `biometric_lock_enabled`, `has_initialized_seed`, `has_completed_onboarding`, `theme_preference`) are stored in `expo-sqlite/kv-store` (not a synced domain table). `active_member_id` is who is holding this device, not an identity; legacy `active_member_key` (`me`/`spouse`) migrates on read.

@@ -1,4 +1,4 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text } from 'react-native';
 
 import { MIN_TOUCH_TARGET, radius, spacing, typography, type ThemeColors } from '../constants/theme';
 import { useAppData } from '../context/AppDataContext';
@@ -7,19 +7,26 @@ import type { FilterScope } from '../types/domain';
 import { Avatar } from './ListRow';
 
 /**
- * Combined / member scope control with avatars (DESIGN.md §5.1).
+ * Combined / per-member scope control (M1 N-member). Combined shows shared
+ * entries only — every member's private entries stay hidden there (D-7).
+ * Scrolls horizontally when the household has more than two members.
  * Same control, same place on Home, Ledger and Renewals.
  */
 export function ScopeToggle() {
-  const { scope, setScope, getMemberLabel } = useAppData();
+  const { scope, setScope, members } = useAppData();
   const styles = useThemedStyles(createStyles);
-  const options: { key: FilterScope; label: string }[] = [
+  const options: { key: FilterScope; label: string; color?: string }[] = [
     { key: 'combined', label: 'Combined' },
-    { key: 'me', label: getMemberLabel('me') },
-    { key: 'spouse', label: getMemberLabel('spouse') },
+    ...members.map((m) => ({ key: m.id as FilterScope, label: m.display_name, color: m.color })),
   ];
   return (
-    <View style={styles.segmented} accessibilityRole="tablist" accessibilityLabel="Whose entries to show">
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      accessibilityRole="tablist"
+      accessibilityLabel="Whose entries to show"
+      contentContainerStyle={styles.segmented}
+    >
       {options.map((opt) => {
         const active = opt.key === scope;
         return (
@@ -36,7 +43,7 @@ export function ScopeToggle() {
             ]}
           >
             {opt.key !== 'combined' ? (
-              <Avatar name={opt.label} memberKey={opt.key} size={22} />
+              <Avatar name={opt.label} color={opt.color} size={22} />
             ) : null}
             <Text
               style={[styles.segmentLabel, active && styles.segmentLabelActive]}
@@ -47,7 +54,7 @@ export function ScopeToggle() {
           </Pressable>
         );
       })}
-    </View>
+    </ScrollView>
   );
 }
 
@@ -61,9 +68,10 @@ const createStyles = (colors: ThemeColors) =>
       borderColor: colors.border,
       padding: 3,
       gap: 4,
+      flexGrow: 1,
     },
     segment: {
-      flex: 1,
+      flexGrow: 1,
       minHeight: MIN_TOUCH_TARGET - 6,
       paddingHorizontal: spacing.sm,
       borderRadius: radius.pill,

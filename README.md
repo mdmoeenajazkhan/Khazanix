@@ -5,12 +5,12 @@
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
 ![Expo](https://img.shields.io/badge/Expo-SDK_58-000020) ![React Native](https://img.shields.io/badge/React_Native-0.89-61dafb) ![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178c6)
 
-Local-first household finance for Indian families (INR/`en-IN`, Combined/Mine/Spouse scopes), built with **React Native + Expo (TypeScript) + `expo-sqlite`** for **Android and iOS** (plus Expo Web/PWA): period-scoped Home, centre-+ amount-first Quick Add, private entries hidden outside the owner's view, renewals set-aside tracking, receipt/policy Vault, opt-in sample onboarding. Data stays on device (SQLite; web demo in browser `localStorage`).
+Local-first household finance for Indian families (INR/`en-IN`, Combined + per-member scopes), built with **React Native + Expo (TypeScript) + `expo-sqlite`** for **Android and iOS** (plus Expo Web/PWA): period-scoped Home, centre-+ amount-first Quick Add, private entries hidden outside the owner's view, renewals set-aside tracking, receipt/policy Vault, opt-in sample onboarding. Data stays on device (SQLite; web demo in browser `localStorage`).
 
 **Live web demo:** https://khazanix.mmak-oss.workers.dev (public URL, `localStorage` only, not synced with phones)
 
 - **Privacy first:** All Phase 1 data stays on your device inside SQLite (`khazanix.db`).
-- **Family ready:** Switch instantly between **Combined Household**, **Mine**, and **Spouse** views.
+- **Family ready:** Add household members with roles (owner/admin/member/viewer) and switch instantly between **Combined Household** and each member's view. Members share this device until family sync/invites land.
 - **Sync ready:** Every row uses client-generated UUIDs, `household_id`, `created_by`, `updated_at`, `is_deleted`, and `visibility` (`shared` / `private`) for a clean Phase 2/3 migration to Supabase + RLS.
 
 ## Screenshots
@@ -102,9 +102,9 @@ In **Settings → Backup & Export**:
 - **Phase 1 — Local-First MVP (Current `v0.2.0`):**
   Home (period-scoped net/balances/category donut/cash-flow/due-next), Ledger (date-grouped rows, edit/delete with undo, filter sheet), centre-+ amount-first Quick Add with category grid (long-press: renewal/vault), private entries hidden outside the owner's view, expanded household categories, Renewals & Sinking Funds, Receipts & Policy Vault, Settings behind the household avatar, light/dark/system warm-ledger themes, Biometric Lock, JSON/CSV Backup & Restore, Indian household sample data. UI plan complete per `docs/DESIGN.md`: UI-1 (design system), UI-2 (navigation + Home), UI-3 (capture + Ledger) and UI-4 (Renewals/Vault/Settings/onboarding). First run is a skippable onboarding (household names → add real accounts or explicitly explore with labelled sample data → app-lock offer); sample data is never pre-loaded and clearing it also removes the sample accounts. Renewals are grouped Overdue / Due in 30 days / Later with set-aside progress; the Vault has search, grid/list, photo thumbnails/preview and Attach for metadata-only items; Settings is grouped Household / Appearance / Security / Backup & Export / Sample Data / Advanced.
 - **Phase 2 — Family Cloud Sync (Supabase Free Tier):**
-  Auth sign-in for owner + spouse, delta sync (`updated_at > last_synced_at`), offline mutation queue, private vs. shared Row-Level Security policies (`supabase/migrations/001_init.sql`), and encrypted Supabase Storage for vault PDFs/photos.
-- **Members & invites (planned, not implemented):**
-  The primary user inviting members (own phones, roles, expiring invite links) is planned in [`docs/INVITES_PLAN.md`](docs/INVITES_PLAN.md): M1 N-member local model → M2 Supabase auth/sync → M3 invites → M4 hardening. Today the app is fixed two-member (Combined/Mine/Spouse), single-device, with no accounts.
+  Auth sign-in for household members, delta sync (`updated_at > last_synced_at`), offline mutation queue, private vs. shared Row-Level Security policies (`supabase/migrations/001_init.sql`), and encrypted Supabase Storage for vault PDFs/photos.
+- **Members (M1 local model shipped in Unreleased) & invites (planned):**
+  The household is no longer fixed at two people: Settings → Members adds/renames/re-roles/removes local members with owner/admin/member/viewer roles (exactly one owner; viewers are read-only on this device), scopes are Combined + each member by name, and private entries stay hidden outside their creator's view. Members still share this one device — inviting family to join from their own phone needs accounts + sync and is planned in [`docs/INVITES_PLAN.md`](docs/INVITES_PLAN.md): M1 N-member local model (done) → M2 Supabase auth/sync → M3 invites → M4 hardening.
 - **Phase 3 — Insights & Automation:**
   Recurring reminders / local notifications, bank SMS/CSV statement parser (on-device), tax-saving 80C/80D/trip summary reports, budget envelopes, and end-to-end encrypted backup archives.
 
@@ -114,11 +114,12 @@ In **Settings → Backup & Export**:
 - [AGENTS.md](AGENTS.md) — Engineering conventions & agent guardrails
 - [docs/DESIGN.md](docs/DESIGN.md) — UI/UX review, target design system, screen specs & phased UI plan (UI-1 → UI-4)
 - [docs/PRD.md](docs/PRD.md) — Product requirements & acceptance criteria
-- [docs/INVITES_PLAN.md](docs/INVITES_PLAN.md) — Invite-members audit & phased plan (M1–M4; planned, not implemented)
+- [docs/INVITES_PLAN.md](docs/INVITES_PLAN.md) — Invite-members audit & phased plan (M1 local members done; M2 auth/sync + M3 invites planned)
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Local-first SQLite + sync design
 - [docs/SCHEMA.md](docs/SCHEMA.md) — Logical schema across SQLite & Postgres
 - [docs/SECURITY_AND_PRIVACY.md](docs/SECURITY_AND_PRIVACY.md) — Threat model, biometrics, `.env` hygiene
 - [docs/DECISIONS/ADR-001-local-first-expo-sqlite.md](docs/DECISIONS/ADR-001-local-first-expo-sqlite.md) — Architecture decision record
+- [docs/DECISIONS/ADR-002-member-identity-uuid.md](docs/DECISIONS/ADR-002-member-identity-uuid.md) — Member identity = UUID; `me`/`spouse` retired (M1)
 - [CHANGELOG.md](CHANGELOG.md) — Release history
 - [llms.txt](llms.txt) — Compact AI index
 - [CONTRIBUTING.md](CONTRIBUTING.md) — Setup, checks & PR flow

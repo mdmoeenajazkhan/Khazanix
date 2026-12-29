@@ -6,7 +6,7 @@ import { Avatar } from './ListRow';
 
 /**
  * Household avatar in every tab header (UI-2, decision D3): Settings lives
- * behind it instead of occupying a tab. Shows both members' initials.
+ * behind it instead of occupying a tab. Shows the first members' initials.
  */
 export function SettingsAvatarButton({ onPress }: { onPress: () => void }) {
   const { household, members } = useAppData();
@@ -23,7 +23,7 @@ export function SettingsAvatarButton({ onPress }: { onPress: () => void }) {
         <View key={member.id} style={index > 0 ? styles.overlap : undefined}>
           <Avatar
             name={member.display_name}
-            memberKey={member.member_key}
+            color={member.color}
             size={index === 0 ? 38 : 30}
           />
         </View>

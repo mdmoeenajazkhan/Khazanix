@@ -45,7 +45,7 @@ export function TransactionsScreen({
 }) {
   const {
     transactions, accounts, categories, scope, currencySymbol, currencyCode,
-    getMemberLabel, deleteTransaction, restoreTransaction,
+    getMemberLabel, getMemberColor, deleteTransaction, restoreTransaction,
   } = useAppData();
   const { colors } = useTheme();
   const { showToast } = useToast();
@@ -231,7 +231,7 @@ export function TransactionsScreen({
               {item.visibility === 'private' ? (
                 <Badge label="Private" color={colors.warning} backgroundColor={colors.warningSoft} />
               ) : null}
-              <Avatar name={getMemberLabel(item.created_by)} memberKey={item.created_by} size={26} />
+              <Avatar name={getMemberLabel(item.created_by)} color={getMemberColor(item.created_by)} size={26} />
               <MoneyText
                 amount={isIncome ? item.amount : -item.amount}
                 currencySymbol={currencySymbol}

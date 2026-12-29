@@ -13,6 +13,7 @@ import type {
 } from '../db/repository';
 import {
   DEFAULT_HOUSEHOLD_ID,
+  DEFAULT_OWNER_MEMBER_ID,
   type Account,
   type Attachment,
   type BackupPayload,
@@ -22,11 +23,18 @@ import {
   type FilterScope,
   type Household,
   type HouseholdMember,
-  type MemberKey,
+  type MemberId,
+  type MemberRole,
   type RecurringRenewal,
   type Transaction,
 } from '../types/domain';
 import { activeRecords } from '../utils/finance';
+import {
+  activeMembers,
+  canManageMembers,
+  canWrite,
+  memberColorForId,
+} from '../utils/members';
 
 const EMPTY_SNAPSHOT: DatabaseSnapshot = {
   households: [],
@@ -40,7 +48,7 @@ const EMPTY_SNAPSHOT: DatabaseSnapshot = {
 
 const DEFAULT_PREFS: DevicePreferences = {
   last_used_account_id: null,
-  active_member_key: 'me',
+  active_member_id: DEFAULT_OWNER_MEMBER_ID,
   biometric_lock_enabled: false,
   has_initialized_seed: false,
   has_completed_onboarding: false,
@@ -52,7 +60,13 @@ interface AppDataContextValue {
   error: string | null;
   snapshot: DatabaseSnapshot;
   household: Household | null;
+  /** Active members only (removed members keep attribution, no scope). */
   members: HouseholdMember[];
+  /** Member holding this device (prefs.active_member_id, owner fallback). */
+  activeMember: HouseholdMember | null;
+  /** Viewer active member is read-only (local gating, not security). */
+  canWriteActive: boolean;
+  canManageMembersActive: boolean;
   accounts: Account[];
   categories: Category[];
   transactions: Transaction[];
@@ -61,13 +75,17 @@ interface AppDataContextValue {
   prefs: DevicePreferences;
   scope: FilterScope;
   setScope: (scope: FilterScope) => void;
-  getMemberLabel: (key: MemberKey) => string;
+  getMemberLabel: (id: MemberId) => string;
+  getMemberColor: (id: MemberId) => string;
   currencySymbol: string;
   currencyCode: string;
   hasSampleData: boolean;
   refresh: () => Promise<void>;
   updateHousehold: (patch: { name?: string; currency_code?: string; currency_symbol?: string }) => Promise<void>;
-  updateMemberName: (memberKey: MemberKey, displayName: string) => Promise<void>;
+  addMember: (name: string, role: Exclude<MemberRole, 'owner'>) => Promise<HouseholdMember>;
+  updateMember: (id: MemberId, patch: { display_name?: string; role?: MemberRole }) => Promise<void>;
+  removeMember: (id: MemberId) => Promise<void>;
+  updateMemberName: (memberId: MemberId, displayName: string) => Promise<void>;
   updatePreferences: (patch: Partial<DevicePreferences>) => Promise<void>;
   createAccount: (input: CreateAccountInput) => Promise<Account>;
   createTransaction: (input: CreateTransactionInput) => Promise<Transaction>;
@@ -95,7 +113,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<DatabaseSnapshot>(EMPTY_SNAPSHOT);
   const [prefs, setPrefs] = useState<DevicePreferences>(DEFAULT_PREFS);
-  const [scope, setScope] = useState<FilterScope>('combined');
+  const [rawScope, setScope] = useState<FilterScope>('combined');
 
   const refresh = useCallback(async () => {
     const [nextSnapshot, nextPrefs] = await Promise.all([
@@ -134,9 +152,22 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
   // Context lists are all active records; D2 privacy + scope filtering is
   // applied at every surface via filterByScope(scope) — never render these raw.
   const members = useMemo(
-    () => activeRecords(snapshot.household_members),
+    () => activeMembers(snapshot.household_members),
     [snapshot.household_members]
   );
+
+  const activeMember = useMemo(
+    () =>
+      members.find((m) => m.id === prefs.active_member_id) ??
+      members.find((m) => m.role === 'owner') ??
+      members[0] ??
+      null,
+    [members, prefs.active_member_id]
+  );
+
+  // A removed member loses their scope immediately (derived, no effect).
+  const scope: FilterScope =
+    rawScope === 'combined' || members.some((m) => m.id === rawScope) ? rawScope : 'combined';
 
   const accounts = useMemo(
     () => activeRecords(snapshot.accounts),
@@ -173,12 +204,20 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
   );
 
   const getMemberLabel = useCallback(
-    (key: MemberKey) => {
-      const found = members.find((m) => m.member_key === key);
-      if (found) return found.display_name;
-      return key === 'me' ? 'Me' : 'Spouse';
+    (id: MemberId) => {
+      // Removed members stay attributed on their entries.
+      const found = snapshot.household_members.find((m) => m.id === id);
+      return found ? found.display_name : 'Former member';
     },
-    [members]
+    [snapshot.household_members]
+  );
+
+  const getMemberColor = useCallback(
+    (id: MemberId) => {
+      const found = snapshot.household_members.find((m) => m.id === id);
+      return found?.color ?? memberColorForId(id);
+    },
+    [snapshot.household_members]
   );
 
   const value = useMemo<AppDataContextValue>(
@@ -188,6 +227,9 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       snapshot,
       household,
       members,
+      activeMember,
+      canWriteActive: canWrite(activeMember?.role),
+      canManageMembersActive: canManageMembers(activeMember?.role),
       accounts,
       categories,
       transactions,
@@ -197,6 +239,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       scope,
       setScope,
       getMemberLabel,
+      getMemberColor,
       currencySymbol: household?.currency_symbol ?? '₹',
       currencyCode: household?.currency_code ?? 'INR',
       hasSampleData,
@@ -205,8 +248,32 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         await repository.updateHousehold(patch);
         await refresh();
       },
-      updateMemberName: async (memberKey, displayName) => {
-        await repository.updateMemberName(memberKey, displayName);
+      addMember: async (name, role) => {
+        const member = await repository.addMember({
+          name,
+          role,
+          actorId: activeMember?.id ?? prefs.active_member_id,
+        });
+        await refresh();
+        return member;
+      },
+      updateMember: async (id, patch) => {
+        await repository.updateMember({
+          id,
+          ...patch,
+          actorId: activeMember?.id ?? prefs.active_member_id,
+        });
+        await refresh();
+      },
+      removeMember: async (id) => {
+        await repository.removeMember({
+          id,
+          actorId: activeMember?.id ?? prefs.active_member_id,
+        });
+        await refresh();
+      },
+      updateMemberName: async (memberId, displayName) => {
+        await repository.updateMemberName(memberId, displayName);
         await refresh();
       },
       updatePreferences: async (patch) => {
@@ -294,6 +361,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       snapshot,
       household,
       members,
+      activeMember,
       accounts,
       categories,
       transactions,
@@ -302,6 +370,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       prefs,
       scope,
       getMemberLabel,
+      getMemberColor,
       hasSampleData,
       refresh,
     ]
