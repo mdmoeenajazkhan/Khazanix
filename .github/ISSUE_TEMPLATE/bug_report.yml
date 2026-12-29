@@ -1,0 +1,12 @@
+name: Bug report
+description: Something broken in Khazanix
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes: { label: "What happened?", description: Steps to reproduce, expected vs actual. Never paste real financial data or backups. }
+    validations: { required: true }
+  - type: input
+    id: platform
+    attributes: { label: Platform, placeholder: "Android / iOS / Web demo, Expo Go or build, app version" }
+    validations: { required: true }
