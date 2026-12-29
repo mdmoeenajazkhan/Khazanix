@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Platform, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { AccountFormSheet } from '../components/AccountFormSheet';
+import { ImportSheet } from '../components/ImportSheet';
 import { MemberFormSheet } from '../components/MemberFormSheet';
 import { Button, IconButton } from '../components/Button';
 import { Chip, SegmentedControl } from '../components/Chip';
@@ -61,6 +62,7 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
   });
   const [busy, setBusy] = useState(false);
   const [accountFormOpen, setAccountFormOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const supabaseStatus = getSupabaseSyncReadiness();
 
   const householdName = householdNameDraft ?? household?.name ?? 'Our Family Finance';
@@ -388,6 +390,21 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
         </Text>
       </Card>
 
+      <SectionHeader title="Import & Capture" subtitle="Faster entry, still on this device" />
+      <Card style={styles.card}>
+        <ListRow
+          title="Import entries (CSV)"
+          subtitle="Bank statement or Money Manager / Ivy export, reviewed row by row. Duplicates start switched off."
+          onPress={busy ? undefined : () => setImportOpen(true)}
+          trailing={<RowChevron />}
+        />
+        <View style={styles.sep} />
+        <ListRow
+          title="Paste a bank or UPI message"
+          subtitle="Tap the + button, then “Paste bank/UPI message”. Khazanix never reads your SMS inbox."
+        />
+      </Card>
+
       <SectionHeader title="Backup & Export" subtitle="Keep private copies somewhere safe" />
       <Card style={styles.card}>
         <ListRow
@@ -480,6 +497,7 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
       {accountFormOpen ? (
         <AccountFormSheet visible onClose={() => setAccountFormOpen(false)} />
       ) : null}
+      {importOpen ? <ImportSheet visible onClose={() => setImportOpen(false)} /> : null}
       {memberForm ? (
         <MemberFormSheet
           visible

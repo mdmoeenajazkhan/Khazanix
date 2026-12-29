@@ -53,6 +53,7 @@ const DEFAULT_PREFS: DevicePreferences = {
   has_initialized_seed: false,
   has_completed_onboarding: false,
   theme_preference: 'system',
+  category_rules: [],
 };
 
 interface AppDataContextValue {
@@ -89,6 +90,10 @@ interface AppDataContextValue {
   updatePreferences: (patch: Partial<DevicePreferences>) => Promise<void>;
   createAccount: (input: CreateAccountInput) => Promise<Account>;
   createTransaction: (input: CreateTransactionInput) => Promise<Transaction>;
+  /** Bulk create for CSV import (#17); refreshes once at the end. */
+  importTransactions: (inputs: CreateTransactionInput[]) => Promise<Transaction[]>;
+  /** Soft-delete a whole import batch (undo, #17); refreshes once. */
+  deleteTransactions: (ids: string[]) => Promise<void>;
   updateTransaction: (input: UpdateTransactionInput) => Promise<Transaction>;
   deleteTransaction: (id: string) => Promise<void>;
   restoreTransaction: (id: string) => Promise<void>;
@@ -289,6 +294,20 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         const tx = await repository.createTransaction(input);
         await refresh();
         return tx;
+      },
+      importTransactions: async (inputs) => {
+        const created: Transaction[] = [];
+        for (const input of inputs) {
+          created.push(await repository.createTransaction(input));
+        }
+        await refresh();
+        return created;
+      },
+      deleteTransactions: async (ids) => {
+        for (const id of ids) {
+          await repository.softDeleteTransaction(id);
+        }
+        await refresh();
       },
       updateTransaction: async (input) => {
         const tx = await repository.updateTransaction(input);

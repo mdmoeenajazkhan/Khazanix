@@ -120,6 +120,8 @@ export interface DevicePreferences {
   /** UI-4/D4: first-run onboarding completed or skipped (device-only). */
   has_completed_onboarding: boolean;
   theme_preference: ThemePreference;
+  /** Learned description -> category rules for capture/import (#17). */
+  category_rules: { match: string; category_id: string }[];
 }
 
 export interface DatabaseSnapshot {
