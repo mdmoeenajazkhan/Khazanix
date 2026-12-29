@@ -2,11 +2,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { useMemo, useState } from 'react';
 import { FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { Button, IconButton } from '../components/Button';
+import { IconButton } from '../components/Button';
 import { Chip } from '../components/Chip';
 import { TextField } from '../components/Fields';
 import { MoneyText } from '../components/ListRow';
-import { QuickAddModal } from '../components/QuickAddModal';
+import { SettingsAvatarButton } from '../components/HeaderActions';
 import { AppHeader, Screen } from '../components/Screen';
 import { ScopeToggle } from '../components/ScopeToggle';
 import { Badge, Card, EmptyState } from '../components/UiPrimitives';
@@ -15,9 +15,25 @@ import { useAppData } from '../context/AppDataContext';
 import { useTheme, useThemedStyles } from '../context/ThemeContext';
 import type { Transaction } from '../types/domain';
 import { confirmAction } from '../utils/alerts';
-import { filterByScope, formatCurrency, formatShortDate, getCategoryDisplayName } from '../utils/finance';
+import {
+  filterByScope,
+  formatCurrency,
+  formatShortDate,
+  getCategoryDisplayName,
+  getRootCategory,
+} from '../utils/finance';
 
-export function TransactionsScreen() {
+export function TransactionsScreen({
+  onOpenSettings,
+  onQuickAdd,
+  categoryFilter,
+  onClearCategoryFilter,
+}: {
+  onOpenSettings: () => void;
+  onQuickAdd: () => void;
+  categoryFilter: { categoryId: string; categoryName: string } | null;
+  onClearCategoryFilter: () => void;
+}) {
   const {
     transactions,
     accounts,
@@ -31,7 +47,6 @@ export function TransactionsScreen() {
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
 
-  const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [selectedType, setSelectedType] = useState<'all' | 'expense' | 'income'>('all');
   const [selectedTrip, setSelectedTrip] = useState<string | null>(null);
@@ -48,6 +63,12 @@ export function TransactionsScreen() {
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return scoped.filter((tx) => {
+      if (categoryFilter) {
+        const root = getRootCategory(tx.category_id, categoryMap);
+        if (tx.category_id !== categoryFilter.categoryId && root?.id !== categoryFilter.categoryId) {
+          return false;
+        }
+      }
       if (selectedType !== 'all' && tx.type !== selectedType) return false;
       if (selectedTrip && tx.trip_tag !== selectedTrip) return false;
       if (!q) return true;
@@ -61,7 +82,7 @@ export function TransactionsScreen() {
         (tx.notes?.toLowerCase().includes(q) ?? false)
       );
     });
-  }, [scoped, search, selectedType, selectedTrip, categoryMap, accountMap]);
+  }, [scoped, search, selectedType, selectedTrip, categoryMap, accountMap, categoryFilter]);
 
   const filteredTotal = useMemo(
     () => filtered.reduce((sum, tx) => sum + (tx.type === 'income' ? tx.amount : -tx.amount), 0),
@@ -77,18 +98,22 @@ export function TransactionsScreen() {
   return (
     <Screen scroll={false} contentStyle={styles.content}>
       <AppHeader
-        title="Transactions Ledger"
+        title="Ledger"
         subtitle={`${filtered.length} entries · Net ${formatCurrency(filteredTotal, currencySymbol, currencyCode, { signed: true })}`}
-        right={
-          <Button
-            label="Quick Add"
-            icon="add"
-            accessibilityLabel="Quick add transaction"
-            onPress={() => setQuickAddOpen(true)}
-          />
-        }
+        right={<SettingsAvatarButton onPress={onOpenSettings} />}
       />
       <ScopeToggle />
+      {categoryFilter ? (
+        <View style={styles.categoryFilterRow}>
+          <Chip
+            label={`${categoryFilter.categoryName} ✕`}
+            selected
+            accessibilityLabel={`Showing ${categoryFilter.categoryName} only. Tap to clear this filter.`}
+            onPress={onClearCategoryFilter}
+          />
+          <Text style={styles.categoryFilterHint}>From Home breakdown</Text>
+        </View>
+      ) : null}
       <TextField
         label="Search"
         value={search}
@@ -124,8 +149,8 @@ export function TransactionsScreen() {
             title="No matching transactions"
             description="Adjust filters or log a new transaction."
             icon="list-outline"
-            ctaLabel="Quick Add"
-            onCtaPress={() => setQuickAddOpen(true)}
+            ctaLabel="Add entry"
+            onCtaPress={onQuickAdd}
           />
         }
         renderItem={({ item }) => {
@@ -185,7 +210,6 @@ export function TransactionsScreen() {
           );
         }}
       />
-      <QuickAddModal visible={quickAddOpen} onClose={() => setQuickAddOpen(false)} />
     </Screen>
   );
 }
@@ -193,6 +217,8 @@ export function TransactionsScreen() {
 const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     content: { paddingBottom: spacing.sm },
+    categoryFilterRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    categoryFilterHint: { ...typography.caption, color: colors.textMuted },
     filterRow: { gap: spacing.sm, paddingVertical: spacing.xs },
     listContent: { paddingBottom: 40, gap: spacing.sm },
     txCard: { padding: spacing.md, gap: spacing.sm },

@@ -1,11 +1,12 @@
 # Design — Khazanix
 
-**Status:** UI-1 implemented (2026-12-30); UI-2 → UI-4 proposed. Decision **D1 decided
-2026-12-30: warm gold/emerald palette**. D2–D5 remain open.
+**Status:** UI-1 and UI-2 implemented (2026-12-30); UI-3 → UI-4 proposed. Decisions
+**D1 gold/emerald palette**, **D3 centre-+ navigation** and **D5 custom charts**
+decided 2026-12-30. D2 and D4 remain open.
 **Baseline reviewed:** `main` @ `d398d3c`, version `0.1.0` (Phase 1 local-first MVP)
 **Scope of this document:** UI/UX review findings, target design system, screen-by-screen
 target experience, and a phased implementation plan (UI-1 → UI-4). §4 and the UI-1 scope
-in §6 are implemented; the remaining "target" sections are not yet built.
+and the UI-2 scope in §6 are implemented; the remaining "target" sections are not yet built.
 Product scope lives in [PRD.md](PRD.md); technical design in
 [ARCHITECTURE.md](ARCHITECTURE.md); schema in [SCHEMA.md](SCHEMA.md); security in
 [SECURITY_AND_PRIVACY.md](SECURITY_AND_PRIVACY.md).
@@ -449,13 +450,30 @@ detail; skeleton loading.
 **Out of scope:** budgets/goals (PRD Phase 3), sync.
 **Files:** `App.tsx`, `src/screens/DashboardScreen.tsx`, `src/utils/finance.ts`,
 `tests/finance.test.ts`, components, docs/CHANGELOG.
-**Acceptance:**
-- [ ] Home answers left/where/due for the selected period without scrolling
-      (standard phone viewport).
-- [ ] Period change recomputes hero, breakdown, and insight; tests cover ranges
-      including FY boundary and empty period.
-- [ ] Balances reconcile: opening + income − expense per account, card shown as owed.
-- [ ] Quick Add reachable in one tap from every tab.
+**Acceptance (UI-2 implementation, 2026-12-30):**
+- [x] Home answers left/where/due for the selected period: net hero with
+      income/spent/set-aside, insight line, account balances, category donut +
+      top-5 (tap → Ledger filtered), 6-month cash-flow bars, due-next renewals
+      (tappable → detail with Mark as Paid), recent activity (tap → read-only
+      detail). *Without-scrolling on a standard phone viewport not yet verified
+      — no device run.*
+- [x] Period change (This month / Last month / This FY Apr–Mar / Custom with
+      real-date validation) recomputes hero, breakdown, and insight; unit tests
+      cover FY boundary (31 Mar / 1 Apr), month-end/leap, custom, empty period.
+- [x] Balances reconcile: opening + income − expense per account over the full
+      ledger, credit card shown as amount owed; unit-tested.
+- [x] Quick Add reachable in one tap from every tab (centre-+); long-press
+      offers Add Renewal / Add to Vault opening the existing sheets. Settings
+      behind the household avatar in every tab header, with back navigation.
+      Overdue-renewal badge on the Renewals tab. Tab bar respects bottom
+      safe-area. Scope control with avatars consistent on Home/Ledger/Renewals;
+      Vault shows owner avatar per item instead of a scope filter.
+
+**UI-2 implementation notes:** no new dependencies. Charts are custom plain
+Views (decision D5): the donut is a dotted ring coloured by category share
+with centre total + exact legend values, cash-flow is paired income/spent
+bars. `react-native-svg` was not added. Device/Expo Go rendering, long-press
+behaviour, chart visuals and font scaling remain unverified.
 
 ### UI-3 — Capture + Ledger (the daily habit)
 
@@ -510,9 +528,9 @@ ship them first as small fixes ahead of the phases.
 |---|---|---|
 | D1 | Brand palette: warm gold/emerald (§4.1) vs keep navy/sky | **Decided 2026-12-30: gold/emerald** (implemented in UI-1) |
 | D2 | Private entries on a shared device today: hide outside owner scope, or label-only until sync | Hide now; label honestly in Settings |
-| D3 | Navigation: centre-+ with Settings behind avatar vs keep 5 tabs | Centre-+ (§5.1) |
+| D3 | Navigation: centre-+ with Settings behind avatar vs keep 5 tabs | **Decided 2026-12-30: centre-+** (implemented in UI-2) |
 | D4 | Sample data: opt-in during onboarding vs pre-loaded with banner | Opt-in (§5.2) |
-| D5 | Charts: custom SVG/views vs adding a chart library | Custom — Expo Go-safe, no dependency |
+| D5 | Charts: custom SVG/views vs adding a chart library | **Decided 2026-12-30: custom views** (implemented in UI-2, no dependency) |
 
 ## 8. Success measures
 

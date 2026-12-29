@@ -1,10 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Button, IconButton } from '../components/Button';
 import { Chip } from '../components/Chip';
 import { TextField } from '../components/Fields';
+import { SettingsAvatarButton } from '../components/HeaderActions';
+import { Avatar } from '../components/ListRow';
 import { AppHeader, BottomSheet, Screen } from '../components/Screen';
 import { useToast } from '../components/Toast';
 import { Badge, Card, EmptyState } from '../components/UiPrimitives';
@@ -36,9 +38,24 @@ function typeLabel(t: AttachmentType): string {
   }
 }
 
-export function VaultScreen() {
-  const { attachments, transactions, renewals, prefs, createAttachment, deleteAttachment } =
-    useAppData();
+export function VaultScreen({
+  onOpenSettings,
+  addRequestToken = 0,
+  onAddRequestHandled,
+}: {
+  onOpenSettings: () => void;
+  addRequestToken?: number;
+  onAddRequestHandled?: () => void;
+}) {
+  const {
+    attachments,
+    transactions,
+    renewals,
+    prefs,
+    createAttachment,
+    deleteAttachment,
+    getMemberLabel,
+  } = useAppData();
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
   const { showToast } = useToast();
@@ -63,7 +80,7 @@ export function VaultScreen() {
     [attachments, filterType]
   );
 
-  const openAddModal = () => {
+  const openAddModal = useCallback(() => {
     setTitle('');
     setAttType('policy');
     setLinkedType('none');
@@ -74,7 +91,17 @@ export function VaultScreen() {
     setPickedFile(null);
     setSubmitted(false);
     setAddOpen(true);
-  };
+  }, []);
+
+  // Centre-+ long-press "Add to Vault" (App.tsx) opens this sheet.
+  const handledTokenRef = useRef(0);
+  useEffect(() => {
+    if (addRequestToken > 0 && addRequestToken !== handledTokenRef.current) {
+      handledTokenRef.current = addRequestToken;
+      openAddModal();
+      onAddRequestHandled?.();
+    }
+  }, [addRequestToken, onAddRequestHandled, openAddModal]);
 
   const handlePickPhoto = async () => {
     try {
@@ -161,7 +188,12 @@ export function VaultScreen() {
       <AppHeader
         title="Receipts & Policy Vault"
         subtitle="Policies and receipts, stored on this device"
-        right={<Button label="Add" icon="add" accessibilityLabel="Add to vault" onPress={openAddModal} />}
+        right={
+          <View style={styles.headerActions}>
+            <Button label="Add" icon="add" accessibilityLabel="Add to vault" onPress={openAddModal} />
+            <SettingsAvatarButton onPress={onOpenSettings} />
+          </View>
+        }
       />
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
         {FILTER_TYPES.map((t) => (
@@ -213,6 +245,14 @@ export function VaultScreen() {
                       backgroundColor={item.local_file_uri ? colors.incomeSoft : colors.cardElevated}
                     />
                   </View>
+                </View>
+                <View style={styles.ownerWrap}>
+                  <Avatar
+                    name={getMemberLabel(item.created_by)}
+                    memberKey={item.created_by}
+                    size={30}
+                  />
+                  <Text style={styles.ownerLabel}>{getMemberLabel(item.created_by)}</Text>
                 </View>
               </View>
               {item.provider || item.policy_number ? (
@@ -341,6 +381,9 @@ export function VaultScreen() {
 const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     flex: { flex: 1 },
+    headerActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    ownerWrap: { alignItems: 'center', gap: 2 },
+    ownerLabel: { ...typography.caption, color: colors.textMuted },
     filterRow: { gap: spacing.sm, paddingVertical: spacing.xs },
     card: { gap: spacing.sm },
     cardTop: { flexDirection: 'row', gap: spacing.md, alignItems: 'flex-start' },

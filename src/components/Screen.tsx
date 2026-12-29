@@ -58,15 +58,18 @@ export function Screen({
 export function AppHeader({
   title,
   subtitle,
+  left,
   right,
 }: {
   title: string;
   subtitle?: string;
+  left?: React.ReactNode;
   right?: React.ReactNode;
 }) {
   const styles = useThemedStyles(createStyles);
   return (
     <View style={styles.header}>
+      {left}
       <View style={styles.headerText}>
         <Text style={styles.title} accessibilityRole="header">
           {title}

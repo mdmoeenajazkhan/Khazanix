@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Platform, StyleSheet, Switch, Text, View } from 'react-native';
 
-import { Button } from '../components/Button';
+import { Button, IconButton } from '../components/Button';
 import { Chip, SegmentedControl } from '../components/Chip';
 import { TextField } from '../components/Fields';
 import { Avatar, ListRow, RowChevron } from '../components/ListRow';
@@ -25,7 +25,7 @@ import { getSupabaseSyncReadiness } from '../services/supabaseConfig';
 import { CURRENCY_OPTIONS, type MemberKey, type ThemePreference } from '../types/domain';
 import { confirmAction, showMessage } from '../utils/alerts';
 
-export function SettingsScreen() {
+export function SettingsScreen({ onBack }: { onBack?: () => void }) {
   const {
     household,
     members,
@@ -176,7 +176,15 @@ export function SettingsScreen() {
 
   return (
     <Screen>
-      <AppHeader title="Settings" subtitle="Stored on this device" />
+      <AppHeader
+        title="Settings"
+        subtitle="Stored on this device"
+        left={
+          onBack ? (
+            <IconButton icon="chevron-back" label="Back" onPress={onBack} />
+          ) : undefined
+        }
+      />
 
       <SectionHeader title="Household" />
       <Card style={styles.card}>
