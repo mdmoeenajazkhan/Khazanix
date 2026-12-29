@@ -103,6 +103,8 @@ In **Settings → Backup & Export**:
   Home (period-scoped net/balances/category donut/cash-flow/due-next), Ledger (date-grouped rows, edit/delete with undo, filter sheet), centre-+ amount-first Quick Add with category grid (long-press: renewal/vault), private entries hidden outside the owner's view, expanded household categories, Renewals & Sinking Funds, Receipts & Policy Vault, Settings behind the household avatar, light/dark/system warm-ledger themes, Biometric Lock, JSON/CSV Backup & Restore, Indian household sample data. UI plan complete per `docs/DESIGN.md`: UI-1 (design system), UI-2 (navigation + Home), UI-3 (capture + Ledger) and UI-4 (Renewals/Vault/Settings/onboarding). First run is a skippable onboarding (household names → add real accounts or explicitly explore with labelled sample data → app-lock offer); sample data is never pre-loaded and clearing it also removes the sample accounts. Renewals are grouped Overdue / Due in 30 days / Later with set-aside progress; the Vault has search, grid/list, photo thumbnails/preview and Attach for metadata-only items; Settings is grouped Household / Appearance / Security / Backup & Export / Sample Data / Advanced.
 - **Phase 2 — Family Cloud Sync (Supabase Free Tier):**
   Auth sign-in for owner + spouse, delta sync (`updated_at > last_synced_at`), offline mutation queue, private vs. shared Row-Level Security policies (`supabase/migrations/001_init.sql`), and encrypted Supabase Storage for vault PDFs/photos.
+- **Members & invites (planned, not implemented):**
+  The primary user inviting members (own phones, roles, expiring invite links) is planned in [`docs/INVITES_PLAN.md`](docs/INVITES_PLAN.md): M1 N-member local model → M2 Supabase auth/sync → M3 invites → M4 hardening. Today the app is fixed two-member (Combined/Mine/Spouse), single-device, with no accounts.
 - **Phase 3 — Insights & Automation:**
   Recurring reminders / local notifications, bank SMS/CSV statement parser (on-device), tax-saving 80C/80D/trip summary reports, budget envelopes, and end-to-end encrypted backup archives.
 
@@ -112,6 +114,7 @@ In **Settings → Backup & Export**:
 - [AGENTS.md](AGENTS.md) — Engineering conventions & agent guardrails
 - [docs/DESIGN.md](docs/DESIGN.md) — UI/UX review, target design system, screen specs & phased UI plan (UI-1 → UI-4)
 - [docs/PRD.md](docs/PRD.md) — Product requirements & acceptance criteria
+- [docs/INVITES_PLAN.md](docs/INVITES_PLAN.md) — Invite-members audit & phased plan (M1–M4; planned, not implemented)
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Local-first SQLite + sync design
 - [docs/SCHEMA.md](docs/SCHEMA.md) — Logical schema across SQLite & Postgres
 - [docs/SECURITY_AND_PRIVACY.md](docs/SECURITY_AND_PRIVACY.md) — Threat model, biometrics, `.env` hygiene
