@@ -54,4 +54,4 @@ npm run export:web        # Verify optional Expo Web / PWA static bundle
 - [`qa-verify`](.agent/skills/qa-verify/SKILL.md) — Pre-commit checks: typecheck, lint, tests, `expo-doctor`, cross-platform audit, and secret leak scan.
 
 ## Further Reading
-- [README.md](README.md) · [docs/PRD.md](docs/PRD.md) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/SCHEMA.md](docs/SCHEMA.md) · [docs/SECURITY_AND_PRIVACY.md](docs/SECURITY_AND_PRIVACY.md) · [ADR-001](docs/DECISIONS/ADR-001-local-first-expo-sqlite.md) · [llms.txt](llms.txt)
+- [README.md](README.md) · [docs/DESIGN.md](docs/DESIGN.md) · [docs/PRD.md](docs/PRD.md) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/SCHEMA.md](docs/SCHEMA.md) · [docs/SECURITY_AND_PRIVACY.md](docs/SECURITY_AND_PRIVACY.md) · [ADR-001](docs/DECISIONS/ADR-001-local-first-expo-sqlite.md) · [llms.txt](llms.txt)

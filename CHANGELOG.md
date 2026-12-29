@@ -4,6 +4,11 @@ All notable changes to **Khazanix** will be documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Design Review & Phased UI Plan (`docs/DESIGN.md`):** Senior UI/UX review of v0.1.0 (findings F1–F14, P0–P2), target warm-ledger design system (light/dark/system themes, component library, plain-language rules), screen-by-screen target experience, and phased implementation plan UI-1 (design system) → UI-2 (navigation + Home) → UI-3 (capture + Ledger) → UI-4 (Renewals/Vault/Settings/onboarding) with acceptance criteria and owner decisions D1–D5. Documentation only; no app behaviour changed. Linked from README, AGENTS.md, and `llms.txt`.
+
 ## [0.1.0] - 2026-12-28
 
 ### Added

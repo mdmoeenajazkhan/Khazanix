@@ -94,6 +94,7 @@ In **Settings → Backup & Export**:
 
 ## Documentation Index
 - [AGENTS.md](AGENTS.md) — Engineering conventions & agent guardrails
+- [docs/DESIGN.md](docs/DESIGN.md) — UI/UX review, target design system, screen specs & phased UI plan (UI-1 → UI-4)
 - [docs/PRD.md](docs/PRD.md) — Product requirements & acceptance criteria
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Local-first SQLite + sync design
 - [docs/SCHEMA.md](docs/SCHEMA.md) — Logical schema across SQLite & Postgres
