@@ -15,7 +15,7 @@ import {
   type RecurringRenewal,
   type Transaction,
 } from '../types/domain';
-import { advanceRenewalDueDate } from '../utils/finance';
+import { advanceRenewalDueDate, applyTransactionUpdate } from '../utils/finance';
 import { normalizeThemePreference } from '../utils/themePreference';
 import { generateId } from '../utils/id';
 import { createSyncMetadata, nowIsoUtc, resolveLastWriteWins } from '../utils/sync';
@@ -26,6 +26,7 @@ import type {
   CreateTransactionInput,
   KhazanixRepository,
   MarkRenewalPaidOptions,
+  UpdateTransactionInput,
 } from './repository';
 import { MIGRATIONS } from './schema';
 import { BASE_IDS, buildBaseCatalog, buildSampleData } from './seedData';
@@ -106,10 +107,29 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
     const countRow = await db.getFirstAsync<{ count: number }>(
       'SELECT COUNT(*) as count FROM households'
     );
-    if ((countRow?.count ?? 0) > 0) return;
+    const isFirstRun = (countRow?.count ?? 0) === 0;
 
     const catalog = buildBaseCatalog();
     await db.withExclusiveTransactionAsync(async (txn) => {
+      // Categories merge on every launch (INSERT OR IGNORE by stable id) so
+      // catalog additions reach existing installs without duplication.
+      // Household/members/accounts seed first-run only, so user deletions
+      // of accounts are never resurrected.
+      if (!isFirstRun) {
+        for (const c of catalog.categories) {
+          await txn.runAsync(
+            `INSERT OR IGNORE INTO categories (
+              id, household_id, created_by, updated_at, is_deleted, visibility,
+              name, parent_id, kind, icon, color, is_sample
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              c.id, c.household_id, c.created_by, c.updated_at, c.is_deleted,
+              c.visibility, c.name, c.parent_id, c.kind, c.icon, c.color, c.is_sample,
+            ]
+          );
+        }
+        return;
+      }
       for (const h of catalog.households) {
         await txn.runAsync(
           `INSERT OR IGNORE INTO households (
@@ -378,9 +398,54 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
     return record;
   }
 
+  async updateTransaction(input: UpdateTransactionInput): Promise<Transaction> {
+    const db = await this.getDb();
+    const existing = await db.getFirstAsync<Transaction>(
+      'SELECT * FROM transactions WHERE id = ? LIMIT 1',
+      [input.id]
+    );
+    if (!existing) throw new Error('Entry not found.');
+    const updated = applyTransactionUpdate(
+      existing,
+      {
+        account_id: input.account_id,
+        category_id: input.category_id,
+        type: input.type,
+        amount: input.amount,
+        occurred_at: input.occurred_at,
+        title: input.title,
+        notes: input.notes ?? null,
+        trip_tag: input.trip_tag ?? null,
+        visibility: input.visibility ?? existing.visibility,
+      },
+      nowIsoUtc()
+    );
+    await db.runAsync(
+      `UPDATE transactions
+       SET account_id = ?, category_id = ?, type = ?, amount = ?, occurred_at = ?,
+           title = ?, notes = ?, trip_tag = ?, visibility = ?, updated_at = ?
+       WHERE id = ?`,
+      [
+        updated.account_id, updated.category_id, updated.type, updated.amount,
+        updated.occurred_at, updated.title, updated.notes, updated.trip_tag,
+        updated.visibility, updated.updated_at, updated.id,
+      ]
+    );
+    await this.updatePreferences({ last_used_account_id: updated.account_id });
+    return updated;
+  }
+
   async softDeleteTransaction(id: string): Promise<void> {
     const db = await this.getDb();
     await db.runAsync('UPDATE transactions SET is_deleted = 1, updated_at = ? WHERE id = ?', [
+      nowIsoUtc(),
+      id,
+    ]);
+  }
+
+  async restoreTransaction(id: string): Promise<void> {
+    const db = await this.getDb();
+    await db.runAsync('UPDATE transactions SET is_deleted = 0, updated_at = ? WHERE id = ?', [
       nowIsoUtc(),
       id,
     ]);

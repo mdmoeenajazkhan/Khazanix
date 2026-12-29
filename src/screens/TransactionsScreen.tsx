@@ -1,28 +1,37 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useMemo, useState } from 'react';
-import { FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
 
-import { IconButton } from '../components/Button';
+import { Button } from '../components/Button';
 import { Chip } from '../components/Chip';
+import { TransactionDetailSheet } from '../components/DetailSheets';
 import { TextField } from '../components/Fields';
-import { MoneyText } from '../components/ListRow';
 import { SettingsAvatarButton } from '../components/HeaderActions';
-import { AppHeader, Screen } from '../components/Screen';
+import { Avatar, MoneyText } from '../components/ListRow';
+import { QuickAddModal } from '../components/QuickAddModal';
+import { AppHeader, BottomSheet, Screen } from '../components/Screen';
 import { ScopeToggle } from '../components/ScopeToggle';
-import { Badge, Card, EmptyState } from '../components/UiPrimitives';
+import { useToast } from '../components/Toast';
+import { Badge, EmptyState } from '../components/UiPrimitives';
 import { radius, spacing, typography, type ThemeColors } from '../constants/theme';
 import { useAppData } from '../context/AppDataContext';
 import { useTheme, useThemedStyles } from '../context/ThemeContext';
 import type { Transaction } from '../types/domain';
-import { confirmAction } from '../utils/alerts';
 import {
   filterByScope,
+  filterLedgerTransactions,
   formatCurrency,
-  formatShortDate,
   getCategoryDisplayName,
-  getRootCategory,
+  groupTransactionsByDate,
 } from '../utils/finance';
 
+/**
+ * Ledger (DESIGN.md §5.5, UI-3): compact rows grouped by date with day
+ * totals, tap → detail (Edit/Delete), long-press → Edit/Delete menu,
+ * delete + Undo, filters behind one button with active pills.
+ * Swipe actions need a gesture library (not installed); long-press +
+ * detail actions cover it without a new native dependency.
+ */
 export function TransactionsScreen({
   onOpenSettings,
   onQuickAdd,
@@ -35,24 +44,25 @@ export function TransactionsScreen({
   onClearCategoryFilter: () => void;
 }) {
   const {
-    transactions,
-    accounts,
-    categories,
-    scope,
-    currencySymbol,
-    currencyCode,
-    getMemberLabel,
-    deleteTransaction,
+    transactions, accounts, categories, scope, currencySymbol, currencyCode,
+    getMemberLabel, deleteTransaction, restoreTransaction,
   } = useAppData();
   const { colors } = useTheme();
+  const { showToast } = useToast();
   const styles = useThemedStyles(createStyles);
 
   const [search, setSearch] = useState('');
   const [selectedType, setSelectedType] = useState<'all' | 'expense' | 'income'>('all');
   const [selectedTrip, setSelectedTrip] = useState<string | null>(null);
+  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [detailTx, setDetailTx] = useState<Transaction | null>(null);
+  const [menuTx, setMenuTx] = useState<Transaction | null>(null);
+  const [editingTx, setEditingTx] = useState<Transaction | null>(null);
 
   const accountMap = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
   const categoryMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
+  // D2: private entries only in the owner's own scope (filterByScope).
   const scoped = useMemo(() => filterByScope(transactions, scope), [transactions, scope]);
   const tripTags = useMemo(() => {
     const set = new Set<string>();
@@ -60,155 +70,249 @@ export function TransactionsScreen({
     return Array.from(set).sort();
   }, [scoped]);
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return scoped.filter((tx) => {
-      if (categoryFilter) {
-        const root = getRootCategory(tx.category_id, categoryMap);
-        if (tx.category_id !== categoryFilter.categoryId && root?.id !== categoryFilter.categoryId) {
-          return false;
-        }
-      }
-      if (selectedType !== 'all' && tx.type !== selectedType) return false;
-      if (selectedTrip && tx.trip_tag !== selectedTrip) return false;
-      if (!q) return true;
-      const catLabel = getCategoryDisplayName(tx.category_id, categoryMap).toLowerCase();
-      const accLabel = (accountMap.get(tx.account_id)?.name ?? '').toLowerCase();
-      return (
-        tx.title.toLowerCase().includes(q) ||
-        catLabel.includes(q) ||
-        accLabel.includes(q) ||
-        (tx.trip_tag?.toLowerCase().includes(q) ?? false) ||
-        (tx.notes?.toLowerCase().includes(q) ?? false)
-      );
-    });
-  }, [scoped, search, selectedType, selectedTrip, categoryMap, accountMap, categoryFilter]);
-
-  const filteredTotal = useMemo(
+  const filtered = useMemo(
+    () =>
+      filterLedgerTransactions(scoped, categories, accounts, {
+        search,
+        type: selectedType,
+        tripTag: selectedTrip,
+        categoryId: categoryFilter?.categoryId ?? null,
+        accountId: selectedAccountId,
+      }),
+    [scoped, categories, accounts, search, selectedType, selectedTrip, categoryFilter, selectedAccountId]
+  );
+  const groups = useMemo(() => groupTransactionsByDate(filtered), [filtered]);
+  const filteredNet = useMemo(
     () => filtered.reduce((sum, tx) => sum + (tx.type === 'income' ? tx.amount : -tx.amount), 0),
     [filtered]
   );
+  const activeFilterCount =
+    (selectedType !== 'all' ? 1 : 0) +
+    (selectedTrip ? 1 : 0) +
+    (selectedAccountId ? 1 : 0) +
+    (categoryFilter ? 1 : 0);
+
+  const clearFilters = () => {
+    setSelectedType('all');
+    setSelectedTrip(null);
+    setSelectedAccountId(null);
+    onClearCategoryFilter();
+  };
 
   const handleDelete = (tx: Transaction) => {
-    confirmAction('Delete this entry?', `"${tx.title}" will be removed from your ledger.`, 'Delete', () => {
-      void deleteTransaction(tx.id);
-    });
+    setMenuTx(null);
+    setDetailTx(null);
+    void deleteTransaction(tx.id).then(() =>
+      showToast({
+        message: 'Entry deleted.',
+        actionLabel: 'Undo',
+        onAction: () => void restoreTransaction(tx.id),
+      })
+    );
   };
+
+  const fmt = (value: number) =>
+    formatCurrency(value, currencySymbol, currencyCode, { signed: true });
 
   return (
     <Screen scroll={false} contentStyle={styles.content}>
       <AppHeader
         title="Ledger"
-        subtitle={`${filtered.length} entries · Net ${formatCurrency(filteredTotal, currencySymbol, currencyCode, { signed: true })}`}
+        subtitle="Tap an entry for details · long-press for actions"
         right={<SettingsAvatarButton onPress={onOpenSettings} />}
       />
       <ScopeToggle />
-      {categoryFilter ? (
-        <View style={styles.categoryFilterRow}>
-          <Chip
-            label={`${categoryFilter.categoryName} ✕`}
-            selected
-            accessibilityLabel={`Showing ${categoryFilter.categoryName} only. Tap to clear this filter.`}
-            onPress={onClearCategoryFilter}
+      <View style={styles.searchRow}>
+        <View style={styles.searchFlex}>
+          <TextField
+            label="Search"
+            value={search}
+            onChangeText={setSearch}
+            placeholder="Title, category, account, trip..."
           />
-          <Text style={styles.categoryFilterHint}>From Home breakdown</Text>
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={activeFilterCount > 0 ? `Filters, ${activeFilterCount} active` : 'Filters'}
+          onPress={() => setFiltersOpen(true)}
+          style={({ pressed }) => [styles.filterButton, pressed && styles.pressed]}
+        >
+          <Ionicons name="options-outline" size={20} color={colors.primary} />
+          <Text style={styles.filterButtonLabel}>
+            Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+          </Text>
+        </Pressable>
+      </View>
+
+      {activeFilterCount > 0 ? (
+        <View style={styles.pillsRow}>
+          {categoryFilter ? (
+            <Chip
+              label={`${categoryFilter.categoryName} ✕`}
+              selected
+              accessibilityLabel={`Showing ${categoryFilter.categoryName} only. Tap to clear.`}
+              onPress={onClearCategoryFilter}
+            />
+          ) : null}
+          {selectedType !== 'all' ? (
+            <Chip
+              label={`${selectedType === 'expense' ? 'Expenses' : 'Income'} ✕`}
+              selected
+              onPress={() => setSelectedType('all')}
+            />
+          ) : null}
+          {selectedTrip ? (
+            <Chip label={`#${selectedTrip} ✕`} selected onPress={() => setSelectedTrip(null)} />
+          ) : null}
+          {selectedAccountId ? (
+            <Chip
+              label={`${accountMap.get(selectedAccountId)?.name ?? 'Account'} ✕`}
+              selected
+              onPress={() => setSelectedAccountId(null)}
+            />
+          ) : null}
+          <Chip label="Clear all" onPress={clearFilters} />
         </View>
       ) : null}
-      <TextField
-        label="Search"
-        value={search}
-        onChangeText={setSearch}
-        placeholder="Search title, category, account, trip..."
-      />
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
-        {(['all', 'expense', 'income'] as const).map((t) => (
-          <Chip
-            key={t}
-            label={t === 'all' ? 'All' : t === 'expense' ? 'Expenses' : 'Income'}
-            selected={selectedType === t}
-            onPress={() => setSelectedType(t)}
-          />
-        ))}
-        {tripTags.map((tag) => (
-          <Chip
-            key={tag}
-            label={`#${tag}`}
-            selected={selectedTrip === tag}
-            onPress={() => setSelectedTrip(selectedTrip === tag ? null : tag)}
-          />
-        ))}
-      </ScrollView>
 
-      <FlatList
-        data={filtered}
+      <View style={styles.summaryBar} accessibilityLabel={`${filtered.length} entries, net ${fmt(filteredNet)}`}>
+        <Text style={styles.summaryText}>{filtered.length} entries</Text>
+        <Text style={styles.summaryText}>Net {fmt(filteredNet)}</Text>
+      </View>
+
+      <SectionList
+        sections={groups.map((g) => ({ title: g.label, net: g.net, data: g.transactions }))}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
+        stickySectionHeadersEnabled={false}
         ListEmptyComponent={
           <EmptyState
-            title="No matching transactions"
-            description="Adjust filters or log a new transaction."
+            title="No matching entries"
+            description="Adjust filters or log a new entry."
             icon="list-outline"
             ctaLabel="Add entry"
             onCtaPress={onQuickAdd}
           />
         }
+        renderSectionHeader={({ section }) => (
+          <View style={styles.dayHeader}>
+            <Text style={styles.dayLabel}>{section.title}</Text>
+            <Text style={styles.dayNet}>{fmt(section.net)}</Text>
+          </View>
+        )}
         renderItem={({ item }) => {
           const cat = categoryMap.get(item.category_id);
           const acc = accountMap.get(item.account_id);
           const isIncome = item.type === 'income';
           return (
-            <Card style={styles.txCard}>
-              <View style={styles.txTop}>
-                <View style={[styles.catIconBox, { backgroundColor: `${cat?.color ?? colors.primary}22` }]}>
-                  <Ionicons
-                    name={(cat?.icon as keyof typeof Ionicons.glyphMap) ?? 'pricetag-outline'}
-                    size={18}
-                    color={cat?.color ?? colors.primary}
-                  />
-                </View>
-                <View style={styles.txInfo}>
-                  <Text style={styles.txTitle} numberOfLines={1}>
-                    {item.title}
-                  </Text>
-                  <Text style={styles.txMeta} numberOfLines={1}>
-                    {getCategoryDisplayName(item.category_id, categoryMap)} · {acc?.name ?? 'Account'}
-                  </Text>
-                </View>
-                <View style={styles.txAmountCol}>
-                  <MoneyText
-                    amount={isIncome ? item.amount : -item.amount}
-                    currencySymbol={currencySymbol}
-                    signed
-                  />
-                  <Text style={styles.txDate}>{formatShortDate(item.occurred_at)}</Text>
-                </View>
-              </View>
-              <View style={styles.txFooter}>
-                <View style={styles.badges}>
-                  <Badge
-                    label={getMemberLabel(item.created_by)}
-                    color={colors.textSecondary}
-                    backgroundColor={colors.cardElevated}
-                  />
-                  {item.visibility === 'private' ? (
-                    <Badge label="Private" color={colors.warning} backgroundColor={colors.warningSoft} />
-                  ) : null}
-                  {item.trip_tag ? (
-                    <Badge label={`#${item.trip_tag}`} color={colors.info} backgroundColor={colors.infoSoft} />
-                  ) : null}
-                </View>
-                <IconButton
-                  icon="trash-outline"
-                  label={`Delete ${item.title}`}
-                  color={colors.textMuted}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${item.title}, ${fmt(isIncome ? item.amount : -item.amount)}. Tap for details, long-press for actions.`}
+              onPress={() => setDetailTx(item)}
+              onLongPress={() => setMenuTx(item)}
+              delayLongPress={350}
+              style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+            >
+              <View style={[styles.catIconBox, { backgroundColor: `${cat?.color ?? colors.primary}22` }]}>
+                <Ionicons
+                  name={(cat?.icon as keyof typeof Ionicons.glyphMap) ?? 'pricetag-outline'}
                   size={18}
-                  onPress={() => handleDelete(item)}
+                  color={cat?.color ?? colors.primary}
                 />
               </View>
-            </Card>
+              <View style={styles.rowInfo}>
+                <Text style={styles.rowTitle} numberOfLines={1}>{item.title}</Text>
+                <Text style={styles.rowMeta} numberOfLines={1}>
+                  {getCategoryDisplayName(item.category_id, categoryMap)} · {acc?.name ?? 'Account'}
+                  {item.trip_tag ? ` · #${item.trip_tag}` : ''}
+                </Text>
+              </View>
+              {item.visibility === 'private' ? (
+                <Badge label="Private" color={colors.warning} backgroundColor={colors.warningSoft} />
+              ) : null}
+              <Avatar name={getMemberLabel(item.created_by)} memberKey={item.created_by} size={26} />
+              <MoneyText
+                amount={isIncome ? item.amount : -item.amount}
+                currencySymbol={currencySymbol}
+                signed
+              />
+            </Pressable>
           );
         }}
+      />
+
+      <BottomSheet visible={filtersOpen} title="Filters" onClose={() => setFiltersOpen(false)}
+        footer={<Button label="Done" onPress={() => setFiltersOpen(false)} />}>
+        <Text style={styles.groupLabel}>Type</Text>
+        <View style={styles.pillsRow}>
+          {(['all', 'expense', 'income'] as const).map((t) => (
+            <Chip
+              key={t}
+              label={t === 'all' ? 'All' : t === 'expense' ? 'Expenses' : 'Income'}
+              selected={selectedType === t}
+              onPress={() => setSelectedType(t)}
+            />
+          ))}
+        </View>
+        <Text style={styles.groupLabel}>Account</Text>
+        <View style={styles.pillsRow}>
+          <Chip label="All accounts" selected={!selectedAccountId} onPress={() => setSelectedAccountId(null)} />
+          {accounts.map((acc) => (
+            <Chip
+              key={acc.id}
+              label={acc.name}
+              selected={selectedAccountId === acc.id}
+              onPress={() => setSelectedAccountId(acc.id)}
+            />
+          ))}
+        </View>
+        {tripTags.length > 0 ? (
+          <>
+            <Text style={styles.groupLabel}>Trip / event</Text>
+            <View style={styles.pillsRow}>
+              <Chip label="All trips" selected={!selectedTrip} onPress={() => setSelectedTrip(null)} />
+              {tripTags.map((tag) => (
+                <Chip
+                  key={tag}
+                  label={`#${tag}`}
+                  selected={selectedTrip === tag}
+                  onPress={() => setSelectedTrip(selectedTrip === tag ? null : tag)}
+                />
+              ))}
+            </View>
+          </>
+        ) : null}
+        {activeFilterCount > 0 ? (
+          <Button label="Clear all filters" variant="ghost" onPress={clearFilters} />
+        ) : null}
+      </BottomSheet>
+
+      <BottomSheet visible={Boolean(menuTx)} title={menuTx?.title ?? 'Entry'} onClose={() => setMenuTx(null)}>
+        {menuTx ? (
+          <>
+            <Button
+              label="Edit"
+              icon="create-outline"
+              accessibilityLabel={`Edit ${menuTx.title}`}
+              onPress={() => { setEditingTx(menuTx); setMenuTx(null); }}
+            />
+            <Button
+              label="Delete"
+              variant="danger"
+              icon="trash-outline"
+              accessibilityLabel={`Delete ${menuTx.title}`}
+              onPress={() => handleDelete(menuTx)}
+            />
+          </>
+        ) : null}
+      </BottomSheet>
+
+      <TransactionDetailSheet transaction={detailTx} onClose={() => setDetailTx(null)} />
+      <QuickAddModal
+        visible={Boolean(editingTx)}
+        editing={editingTx}
+        onClose={() => setEditingTx(null)}
       />
     </Screen>
   );
@@ -217,30 +321,39 @@ export function TransactionsScreen({
 const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     content: { paddingBottom: spacing.sm },
-    categoryFilterRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-    categoryFilterHint: { ...typography.caption, color: colors.textMuted },
-    filterRow: { gap: spacing.sm, paddingVertical: spacing.xs },
-    listContent: { paddingBottom: 40, gap: spacing.sm },
-    txCard: { padding: spacing.md, gap: spacing.sm },
-    txTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+    searchRow: { flexDirection: 'row', alignItems: 'flex-end', gap: spacing.sm },
+    searchFlex: { flex: 1 },
+    filterButton: {
+      flexDirection: 'row', alignItems: 'center', gap: spacing.xs,
+      minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.md,
+      borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card,
+    },
+    filterButtonLabel: { ...typography.label, color: colors.primary },
+    pillsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+    summaryBar: {
+      flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+      paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.border,
+    },
+    summaryText: { ...typography.label, color: colors.textSecondary },
+    listContent: { paddingBottom: 40 },
+    dayHeader: {
+      flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+      paddingTop: spacing.lg, paddingBottom: spacing.xs,
+    },
+    dayLabel: { ...typography.label, color: colors.textSecondary },
+    dayNet: { ...typography.caption, color: colors.textMuted, fontVariant: ['tabular-nums'] },
+    row: {
+      flexDirection: 'row', alignItems: 'center', gap: spacing.md,
+      minHeight: 60, paddingVertical: spacing.sm,
+      borderBottomWidth: 1, borderBottomColor: colors.border,
+    },
     catIconBox: {
-      width: 40,
-      height: 40,
-      borderRadius: radius.md,
-      alignItems: 'center',
-      justifyContent: 'center',
+      width: 40, height: 40, borderRadius: radius.md,
+      alignItems: 'center', justifyContent: 'center',
     },
-    txInfo: { flex: 1, gap: 2 },
-    txTitle: { ...typography.bodyStrong, color: colors.text },
-    txMeta: { ...typography.caption, color: colors.textMuted },
-    txAmountCol: { alignItems: 'flex-end', gap: 2 },
-    txDate: { ...typography.caption, color: colors.textMuted },
-    txFooter: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      borderTopWidth: 1,
-      borderTopColor: colors.border,
-    },
-    badges: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, flex: 1 },
+    rowInfo: { flex: 1, gap: 2 },
+    rowTitle: { ...typography.bodyStrong, color: colors.text },
+    rowMeta: { ...typography.caption, color: colors.textMuted },
+    groupLabel: { ...typography.label, color: colors.textSecondary },
+    pressed: { opacity: 0.6 },
   });

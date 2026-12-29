@@ -60,6 +60,25 @@ export const BASE_IDS = {
 
   catHealthConsult: '20000000-0000-4000-8000-000000000051',
   catHealthMeds: '20000000-0000-4000-8000-000000000052',
+
+  // UI-3 root categories (DESIGN.md §5.11). Groceries stays under
+  // Home & Living so existing entries keep their category; Food & Dining
+  // covers eating out / delivery.
+  catFood: '20000000-0000-4000-8000-000000000060',
+  catFoodDining: '20000000-0000-4000-8000-000000000061',
+  catFoodDelivery: '20000000-0000-4000-8000-000000000062',
+  catShopping: '20000000-0000-4000-8000-000000000070',
+  catEmi: '20000000-0000-4000-8000-000000000080',
+  catInvestments: '20000000-0000-4000-8000-000000000090',
+  catInvSip: '20000000-0000-4000-8000-000000000091',
+  catInvPpf: '20000000-0000-4000-8000-000000000092',
+  catInvStocks: '20000000-0000-4000-8000-000000000093',
+  catSubscriptions: '20000000-0000-4000-8000-000000000100',
+  catEducation: '20000000-0000-4000-8000-000000000110',
+  catDomesticHelp: '20000000-0000-4000-8000-000000000120',
+  catGifts: '20000000-0000-4000-8000-000000000130',
+  catPersonalCare: '20000000-0000-4000-8000-000000000140',
+  catKids: '20000000-0000-4000-8000-000000000150',
 } as const;
 
 export function buildBaseCatalog(timestamp: string = nowIsoUtc()): Pick<
@@ -184,6 +203,25 @@ export function buildBaseCatalog(timestamp: string = nowIsoUtc()): Pick<
     cat(BASE_IDS.catHealthcare, 'Healthcare', 'expense', null, 'heart-outline', '#1E9E8A'),
     cat(BASE_IDS.catHealthConsult, 'Consultations', 'expense', BASE_IDS.catHealthcare, 'fitness-outline', '#1E9E8A'),
     cat(BASE_IDS.catHealthMeds, 'Medicines', 'expense', BASE_IDS.catHealthcare, 'bandage-outline', '#178A78'),
+
+    // Food & Dining (Groceries remains under Home & Living — see BASE_IDS note)
+    cat(BASE_IDS.catFood, 'Food & Dining', 'expense', null, 'restaurant-outline', '#D97706'),
+    cat(BASE_IDS.catFoodDining, 'Dining Out', 'expense', BASE_IDS.catFood, 'restaurant-outline', '#D97706'),
+    cat(BASE_IDS.catFoodDelivery, 'Food Delivery', 'expense', BASE_IDS.catFood, 'bicycle-outline', '#B45309'),
+
+    // Everyday household (UI-3, F10)
+    cat(BASE_IDS.catShopping, 'Shopping', 'expense', null, 'bag-handle-outline', '#C0267A'),
+    cat(BASE_IDS.catEmi, 'EMI & Loans', 'expense', null, 'card-outline', '#8A5A2B'),
+    cat(BASE_IDS.catInvestments, 'Investments', 'expense', null, 'trending-up-outline', '#0E7A5F'),
+    cat(BASE_IDS.catInvSip, 'SIP / Mutual Funds', 'expense', BASE_IDS.catInvestments, 'stats-chart-outline', '#0E7A5F'),
+    cat(BASE_IDS.catInvPpf, 'PPF / EPF', 'expense', BASE_IDS.catInvestments, 'lock-closed-outline', '#0B6350'),
+    cat(BASE_IDS.catInvStocks, 'Stocks', 'expense', BASE_IDS.catInvestments, 'bar-chart-outline', '#12936F'),
+    cat(BASE_IDS.catSubscriptions, 'Subscriptions', 'expense', null, 'repeat-outline', '#5B6ABF'),
+    cat(BASE_IDS.catEducation, 'Education', 'expense', null, 'school-outline', '#2F6FBE'),
+    cat(BASE_IDS.catDomesticHelp, 'Domestic Help', 'expense', null, 'hand-left-outline', '#A16207'),
+    cat(BASE_IDS.catGifts, 'Gifts & Occasions', 'expense', null, 'gift-outline', '#B83280'),
+    cat(BASE_IDS.catPersonalCare, 'Personal Care', 'expense', null, 'cut-outline', '#7C4DBD'),
+    cat(BASE_IDS.catKids, 'Kids & Family', 'expense', null, 'people-outline', '#0F766E'),
   ];
 
   return { households, household_members, accounts, categories };
@@ -492,4 +530,19 @@ export function buildSampleData(referenceDate: Date = new Date()): {
   ];
 
   return { transactions, recurring_renewals, attachments };
+}
+
+/**
+ * Merges the base category catalog into an existing install's categories:
+ * missing base categories are added, existing rows (incl. user edits and
+ * soft deletes) are kept untouched. Idempotent — re-running adds nothing,
+ * so UI-3 categories reach existing installs without duplication.
+ */
+export function mergeBaseCategories(
+  existing: Category[],
+  base: Category[] = buildBaseCatalog().categories
+): Category[] {
+  const known = new Set(existing.map((c) => c.id));
+  const missing = base.filter((c) => !known.has(c.id));
+  return missing.length === 0 ? existing : [...existing, ...missing];
 }

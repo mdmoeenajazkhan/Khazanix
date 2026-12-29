@@ -43,6 +43,12 @@ Financial accounts used for transactions and renewals.
 
 ### 4. `categories`
 Two-level nested category tree (e.g., `Travel` → `Flights`, `Insurance` → `Term Life`).
+Base catalog roots: Income, Insurance, Auto & Vehicle, Travel, Home & Living
+(Groceries lives here), Healthcare, Food & Dining, Shopping, EMI & Loans,
+Investments (SIP / Mutual Funds, PPF / EPF, Stocks), Subscriptions,
+Education, Domestic Help, Gifts & Occasions, Personal Care, Kids & Family.
+Base categories carry stable UUIDs and `is_sample = 0`; additions merge
+idempotently into existing installs on launch without overwriting user rows.
 - `name` (`TEXT`, NOT NULL)
 - `parent_id` (`TEXT` / `uuid`, nullable FK → `categories.id`)
 - `kind` (`TEXT`, NOT NULL, `CHECK IN ('income', 'expense')`)

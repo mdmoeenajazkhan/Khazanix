@@ -7,6 +7,7 @@ import type {
   CreateRenewalInput,
   CreateTransactionInput,
   MarkRenewalPaidOptions,
+  UpdateTransactionInput,
 } from '../db/repository';
 import {
   DEFAULT_HOUSEHOLD_ID,
@@ -23,7 +24,7 @@ import {
   type RecurringRenewal,
   type Transaction,
 } from '../types/domain';
-import { filterByScope } from '../utils/finance';
+import { activeRecords } from '../utils/finance';
 
 const EMPTY_SNAPSHOT: DatabaseSnapshot = {
   households: [],
@@ -67,7 +68,9 @@ interface AppDataContextValue {
   updatePreferences: (patch: Partial<DevicePreferences>) => Promise<void>;
   createAccount: (input: CreateAccountInput) => Promise<Account>;
   createTransaction: (input: CreateTransactionInput) => Promise<Transaction>;
+  updateTransaction: (input: UpdateTransactionInput) => Promise<Transaction>;
   deleteTransaction: (id: string) => Promise<void>;
+  restoreTransaction: (id: string) => Promise<void>;
   createRenewal: (input: CreateRenewalInput) => Promise<RecurringRenewal>;
   markRenewalPaid: (options: MarkRenewalPaidOptions) => Promise<void>;
   deleteRenewal: (id: string) => Promise<void>;
@@ -120,33 +123,35 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     [snapshot.households]
   );
 
+  // Context lists are all active records; D2 privacy + scope filtering is
+  // applied at every surface via filterByScope(scope) — never render these raw.
   const members = useMemo(
-    () => filterByScope(snapshot.household_members, 'combined'),
+    () => activeRecords(snapshot.household_members),
     [snapshot.household_members]
   );
 
   const accounts = useMemo(
-    () => filterByScope(snapshot.accounts, 'combined'),
+    () => activeRecords(snapshot.accounts),
     [snapshot.accounts]
   );
 
   const categories = useMemo(
-    () => filterByScope(snapshot.categories, 'combined'),
+    () => activeRecords(snapshot.categories),
     [snapshot.categories]
   );
 
   const transactions = useMemo(
-    () => filterByScope(snapshot.transactions, 'combined'),
+    () => activeRecords(snapshot.transactions),
     [snapshot.transactions]
   );
 
   const renewals = useMemo(
-    () => filterByScope(snapshot.recurring_renewals, 'combined'),
+    () => activeRecords(snapshot.recurring_renewals),
     [snapshot.recurring_renewals]
   );
 
   const attachments = useMemo(
-    () => filterByScope(snapshot.attachments, 'combined'),
+    () => activeRecords(snapshot.attachments),
     [snapshot.attachments]
   );
 
@@ -209,8 +214,17 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         await refresh();
         return tx;
       },
+      updateTransaction: async (input) => {
+        const tx = await repository.updateTransaction(input);
+        await refresh();
+        return tx;
+      },
       deleteTransaction: async (id) => {
         await repository.softDeleteTransaction(id);
+        await refresh();
+      },
+      restoreTransaction: async (id) => {
+        await repository.restoreTransaction(id);
         await refresh();
       },
       createRenewal: async (input) => {

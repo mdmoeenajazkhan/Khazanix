@@ -20,6 +20,7 @@ import { Chip } from './Chip';
 import { Avatar, ListRow, MoneyText } from './ListRow';
 import { BottomSheet } from './Screen';
 import { useToast } from './Toast';
+import { QuickAddModal } from './QuickAddModal';
 import { Badge } from './UiPrimitives';
 
 function DetailLine({ label, value }: { label: string; value: string }) {
@@ -164,7 +165,7 @@ export function RenewalDetailSheet({
   );
 }
 
-/** Read-only transaction detail (UI-2). Editing arrives in UI-3. */
+/** Transaction detail with Edit (Quick Add form) and Delete + Undo (UI-3). */
 export function TransactionDetailSheet({
   transaction,
   onClose,
@@ -172,14 +173,18 @@ export function TransactionDetailSheet({
   transaction: Transaction | null;
   onClose: () => void;
 }) {
-  const { accounts, categories, currencySymbol, getMemberLabel } = useAppData();
+  const { accounts, categories, currencySymbol, getMemberLabel, deleteTransaction, restoreTransaction } =
+    useAppData();
+  const { showToast } = useToast();
   const styles = useThemedStyles(createStyles);
+  const [editing, setEditing] = useState(false);
   const categoryMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
   const accountMap = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
 
   return (
+    <>
     <BottomSheet
-      visible={Boolean(transaction)}
+      visible={Boolean(transaction) && !editing}
       title={transaction?.title ?? 'Entry'}
       onClose={onClose}
     >
@@ -218,9 +223,47 @@ export function TransactionDetailSheet({
             }
           />
           {transaction.notes ? <Text style={styles.notes}>{transaction.notes}</Text> : null}
+          <View style={styles.actionsRow}>
+            <View style={styles.actionFlex}>
+              <Button
+                label="Edit"
+                icon="create-outline"
+                accessibilityLabel={`Edit ${transaction.title}`}
+                onPress={() => setEditing(true)}
+              />
+            </View>
+            <View style={styles.actionFlex}>
+              <Button
+                label="Delete"
+                variant="danger"
+                icon="trash-outline"
+                accessibilityLabel={`Delete ${transaction.title}`}
+                onPress={() => {
+                  const id = transaction.id;
+                  onClose();
+                  void deleteTransaction(id).then(() =>
+                    showToast({
+                      message: 'Entry deleted.',
+                      actionLabel: 'Undo',
+                      onAction: () => void restoreTransaction(id),
+                    })
+                  );
+                }}
+              />
+            </View>
+          </View>
         </>
       ) : null}
     </BottomSheet>
+    <QuickAddModal
+      visible={editing && Boolean(transaction)}
+      editing={transaction}
+      onClose={() => {
+        setEditing(false);
+        onClose();
+      }}
+    />
+    </>
   );
 }
 
@@ -257,4 +300,6 @@ const createStyles = (colors: ThemeColors) =>
     switchLabel: { ...typography.body, color: colors.text, flex: 1 },
     groupLabel: { ...typography.label, color: colors.textSecondary },
     chipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+    actionsRow: { flexDirection: 'row', gap: spacing.md },
+    actionFlex: { flex: 1 },
   });

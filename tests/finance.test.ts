@@ -59,7 +59,8 @@ describe('finance utilities', () => {
       idx === 0 ? { ...t, is_deleted: 1 as const } : t
     );
 
-    assert.equal(filterByScope(modified, 'combined').length, transactions.length - 1);
+    // Combined hides soft-deleted AND both members' private entries (D2/UI-3).
+    assert.equal(filterByScope(modified, 'combined').length, transactions.length - 2);
     assert.ok(filterByScope(modified, 'me').every((t) => t.created_by === 'me' && t.is_deleted === 0));
     assert.ok(
       filterByScope(modified, 'spouse').every((t) => t.created_by === 'spouse' && t.is_deleted === 0)
