@@ -1,6 +1,6 @@
 # Khazanix — Agent & Engineering Guide
 
-Local-first Personal & Family Finance mobile app built with **React Native + Expo (SDK 58, TypeScript) + `expo-sqlite`**, targeting **Android and iOS** from a single codebase (with optional Expo Web/PWA compatibility).
+Local-first Personal & Family Finance mobile app built with **React Native + Expo (SDK 58, TypeScript) + `expo-sqlite`**, targeting **Android and iOS** from a single codebase (with optional Expo Web/PWA compatibility). Current version: **v0.2.0**.
 
 ## Setup & Common Commands
 ```bash
@@ -18,7 +18,7 @@ npm run build:web         # Same export; Cloudflare Workers Builds build command
 ## CI & Web Deploy
 - `.github/dependabot.yml` — grouped weekly Dependabot (npm + github-actions, minor/patch grouped).
 - `wrangler.jsonc` — Cloudflare Workers static-assets config for the `khazanix` web/PWA deploy (`dist/`, SPA fallback). Never add account ids or secrets to it; Workers Builds auth comes from the dashboard. Dashboard: build `npm run build:web`, deploy `npx wrangler deploy`, root `/`, production branch `main`.
-- GitHub Actions workflows (`.github/workflows/ci.yml`, `codeql.yml`) are owner-added; only claim CI/CodeQL active once they exist on `main` with green runs.
+- GitHub Actions workflows (`.github/workflows/ci.yml`, `codeql.yml`) are active on `main` with green runs (CI #2, CodeQL #1); live web demo: https://khazanix.mmak-oss.workers.dev.
 
 ## Folder Map
 - `App.tsx` — Root shell: `SafeAreaProvider`, `AppDataProvider`, onboarding gate (UI-4/D4; existing installs marked onboarded in `initialize()`), biometric lock gate, centre-+ tab navigator (Home/Ledger/+/Renewals/Vault; Settings behind header avatar, UI-2/D3).

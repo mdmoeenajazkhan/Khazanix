@@ -1,10 +1,21 @@
-# Khazanix — Personal & Family Finance App
+# Khazanix — Personal & Family Finance
 
-A clean, **local-first** Personal & Family Finance mobile app built with **React Native + Expo (TypeScript) + `expo-sqlite`**, targeting **Android and iOS** from a single codebase (plus optional Expo Web / PWA support).
+[![CI](https://github.com/mdmoeenajazkhan/Khazanix/actions/workflows/ci.yml/badge.svg)](https://github.com/mdmoeenajazkhan/Khazanix/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/mdmoeenajazkhan/Khazanix/actions/workflows/codeql.yml/badge.svg)](https://github.com/mdmoeenajazkhan/Khazanix/actions/workflows/codeql.yml)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
+![Expo](https://img.shields.io/badge/Expo-SDK_58-000020) ![React Native](https://img.shields.io/badge/React_Native-0.89-61dafb) ![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178c6)
+
+Local-first household finance for Indian families (INR/`en-IN`, Combined/Mine/Spouse scopes), built with **React Native + Expo (TypeScript) + `expo-sqlite`** for **Android and iOS** (plus Expo Web/PWA): period-scoped Home, centre-+ amount-first Quick Add, private entries hidden outside the owner's view, renewals set-aside tracking, receipt/policy Vault, opt-in sample onboarding. Data stays on device (SQLite; web demo in browser `localStorage`).
+
+**Live web demo:** https://khazanix.mmak-oss.workers.dev (public URL, `localStorage` only, not synced with phones)
 
 - **Privacy first:** All Phase 1 data stays on your device inside SQLite (`khazanix.db`).
 - **Family ready:** Switch instantly between **Combined Household**, **Mine**, and **Spouse** views.
 - **Sync ready:** Every row uses client-generated UUIDs, `household_id`, `created_by`, `updated_at`, `is_deleted`, and `visibility` (`shared` / `private`) for a clean Phase 2/3 migration to Supabase + RLS.
+
+## Screenshots
+
+Screenshots pending device smoke — capture list: Home light/dark, Quick Add, Ledger, Renewals, Vault, onboarding. No placeholder images are used.
 
 ---
 
@@ -26,7 +37,7 @@ npm run export:web    # Optional static Web / PWA export (alias: npm run build:w
 
 ### Continuous integration & web deploy
 
-- **CI (GitHub Actions):** typecheck, lint, unit tests, expo-doctor, and the web export build run on pushes to `main` and pull requests; CodeQL (JavaScript/TypeScript) runs on push/PR and weekly; Dependabot (`.github/dependabot.yml`) opens grouped weekly minor/patch updates for npm and GitHub Actions. Workflow files live in `.github/workflows/` — if they are not on `main` yet, CI is not active; do not rely on a badge until the first green run appears in the Actions tab.
+- **CI (GitHub Actions):** typecheck, lint, unit tests, expo-doctor, and the web export build run on pushes to `main` and pull requests; CodeQL (JavaScript/TypeScript) runs on push/PR and weekly; Dependabot (`.github/dependabot.yml`) opens grouped weekly minor/patch updates for npm and GitHub Actions. Workflow files live in `.github/workflows/` and are active on `main` (first green runs: CI #2, CodeQL #1).
 - **Web/PWA on Cloudflare Workers:** `wrangler.jsonc` serves the static Expo web export (`dist/`, single-page-application fallback) as Workers assets for the `khazanix` worker. Cloudflare Workers Builds settings: build command `npm run build:web`, deploy command `npx wrangler deploy`, root directory `/`, production branch `main`. The web build stores data in the browser's `localStorage` only — it is a preview/PWA store, not synced with the phone app, and anyone with the URL can open it, so treat a public URL accordingly.
 
 ---
@@ -88,7 +99,7 @@ In **Settings → Backup & Export**:
 
 ## Roadmap
 
-- **Phase 1 — Local-First MVP (Current `0.1.0`):**
+- **Phase 1 — Local-First MVP (Current `v0.2.0`):**
   Home (period-scoped net/balances/category donut/cash-flow/due-next), Ledger (date-grouped rows, edit/delete with undo, filter sheet), centre-+ amount-first Quick Add with category grid (long-press: renewal/vault), private entries hidden outside the owner's view, expanded household categories, Renewals & Sinking Funds, Receipts & Policy Vault, Settings behind the household avatar, light/dark/system warm-ledger themes, Biometric Lock, JSON/CSV Backup & Restore, Indian household sample data. UI plan complete per `docs/DESIGN.md`: UI-1 (design system), UI-2 (navigation + Home), UI-3 (capture + Ledger) and UI-4 (Renewals/Vault/Settings/onboarding). First run is a skippable onboarding (household names → add real accounts or explicitly explore with labelled sample data → app-lock offer); sample data is never pre-loaded and clearing it also removes the sample accounts. Renewals are grouped Overdue / Due in 30 days / Later with set-aside progress; the Vault has search, grid/list, photo thumbnails/preview and Attach for metadata-only items; Settings is grouped Household / Appearance / Security / Backup & Export / Sample Data / Advanced.
 - **Phase 2 — Family Cloud Sync (Supabase Free Tier):**
   Auth sign-in for owner + spouse, delta sync (`updated_at > last_synced_at`), offline mutation queue, private vs. shared Row-Level Security policies (`supabase/migrations/001_init.sql`), and encrypted Supabase Storage for vault PDFs/photos.
@@ -107,3 +118,5 @@ In **Settings → Backup & Export**:
 - [docs/DECISIONS/ADR-001-local-first-expo-sqlite.md](docs/DECISIONS/ADR-001-local-first-expo-sqlite.md) — Architecture decision record
 - [CHANGELOG.md](CHANGELOG.md) — Release history
 - [llms.txt](llms.txt) — Compact AI index
+- [CONTRIBUTING.md](CONTRIBUTING.md) — Setup, checks & PR flow
+- [SECURITY.md](SECURITY.md) — Reporting & local-first security notes

@@ -5,7 +5,7 @@
 ## Core Entrypoints
 - [AGENTS.md](AGENTS.md): Setup commands, folder map, invariants, cross-platform rules, and agent skill index.
 - [README.md](README.md): Quickstart, Expo Go instructions (Android/iOS), APK/iOS install options, backup/restore flow, and roadmap.
-- [CHANGELOG.md](CHANGELOG.md): Version history starting at `0.1.0`.
+- [CHANGELOG.md](CHANGELOG.md): Version history; `0.2.0` current (2026-12-30).
 
 ## Architecture & Product Docs
 - [docs/DESIGN.md](docs/DESIGN.md): Senior UI/UX review findings (P0–P2), target design system (warm-ledger theme, components, plain language), screen-by-screen target experience, and phased UI plan UI-1 → UI-4 (UI plan complete: UI-1 design system + UI-2 navigation/Home + UI-3 capture/Ledger + UI-4 Renewals/Vault/Settings/onboarding implemented; D1–D5 decided, D4 = opt-in sample data).
@@ -21,4 +21,4 @@
 - [.agent/skills/supabase-rls-sync/SKILL.md](.agent/skills/supabase-rls-sync/SKILL.md): Delta sync, offline queue, LWW merges, and RLS policy design.
 - [.agent/skills/expo-ui-screen/SKILL.md](.agent/skills/expo-ui-screen/SKILL.md): Cross-platform iOS/Android Expo screen conventions and INR UX.
 - [.agent/skills/qa-verify/SKILL.md](.agent/skills/qa-verify/SKILL.md): Typecheck, lint, test, `expo-doctor`, cross-platform, and secret-leak checklist.
-- `wrangler.jsonc` + `.github/dependabot.yml`: Cloudflare Workers static-assets deploy for the Expo web/PWA export (build `npm run build:web`, deploy `npx wrangler deploy`) and grouped weekly Dependabot updates. GitHub Actions CI/CodeQL activate once workflow files land on main.
+- `wrangler.jsonc` + `.github/dependabot.yml`: Cloudflare Workers static-assets deploy for the Expo web/PWA export (build `npm run build:web`, deploy `npx wrangler deploy`) and grouped weekly Dependabot updates. GitHub Actions CI/CodeQL active on main (green runs); live web demo https://khazanix.mmak-oss.workers.dev.

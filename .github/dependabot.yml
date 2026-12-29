@@ -5,6 +5,20 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    ignore:
+      # eslint-config-expo (SDK 58) plugins cap eslint at ^9; ESLint 10
+      # crashes lint (Dependabot #8). Revisit when eslint-config-expo
+      # supports ESLint 10.
+      - dependency-name: eslint
+        versions: [">=10"]
+      # Expo-managed: these must stay aligned with the Expo SDK.
+      # Dependabot #7 bumped them past SDK 58 expectations and broke
+      # expo-doctor. Update them only via `npx expo install --fix`
+      # when upgrading the Expo SDK, not via Dependabot.
+      - dependency-name: react
+      - dependency-name: react-dom
+      - dependency-name: react-native
+      - dependency-name: react-native-web
     groups:
       minor-and-patch:
         update-types:
