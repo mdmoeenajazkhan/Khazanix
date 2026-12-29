@@ -1,11 +1,11 @@
 # Product Requirements Document (PRD) — Khazanix
 
-**Version:** 0.1.0 (Phase 1 Local-First MVP)  
+**Version:** 0.2.0 + Unreleased M1 (local-first household; competitive roadmap Epic #16)  
 **Platforms:** Android & iOS (Expo Go + EAS), optional Expo Web/PWA  
 **Default Locale / Currency:** Indian English (`en-IN`) / INR (`₹`)
 
 ## 1. Problem Statement
-Couples and families in India juggle salaries, UPI/card spends, weekend trips, vehicle servicing, and irregular annual insurance premiums across spreadsheets, emails, and memory. Commercial finance apps often demand bank credentials, push ads, or lack private-vs-shared visibility and sinking-fund math for annual renewals.
+Couples and families in India juggle salaries, UPI/card spends, weekend trips, vehicle servicing, and irregular annual insurance premiums across spreadsheets, emails, and memory. Commercial finance apps often demand bank credentials or SMS access, push ads or loan/investing offers, or lack private-vs-shared visibility and sinking-fund math for annual renewals. Khazanix position (see [COMPETITIVE_ANALYSIS.md](COMPETITIVE_ANALYSIS.md)): private, local-first, India-first household money — no SMS access, no ads, no lending/investing funnel, no account required; see [WHAT_WE_NEVER_COLLECT.md](WHAT_WE_NEVER_COLLECT.md).
 
 ## 2. Personas
 1. **Primary Owner:** Sets up the household, accounts, categories, annual policies (term life, family floater medical, car insurance), manages members and backups, logs daily spends, and prepares tax/trip summaries.
@@ -29,11 +29,12 @@ Couples and families in India juggle salaries, UPI/card spends, weekend trips, v
 - Row-Level Security enforcing `shared` vs `private` visibility across household members.
 - Encrypted Supabase Storage bucket for vault PDFs and receipt images.
 
-### Phase 3 — Automation & Insights
-- Local renewal push notifications (30d / 7d / 1d before due date).
-- On-device CSV/bank statement import helpers.
-- Password-encrypted JSON backup archives (AES-GCM).
-- Trip-level & FY tax-section (80C/80D) summary exports.
+### Competitive roadmap — Now / Next / Later (Epic #16, planned, not implemented)
+Full analysis: [COMPETITIVE_ANALYSIS.md](COMPETITIVE_ANALYSIS.md) (12 competitors, matrix, gaps, differentiators, anti-patterns, sources). Each item is tracked as a GitHub story/task with acceptance criteria; nothing below is live until its issue closes.
+- **Now:** #17 privacy-safe capture assist (paste/share-sheet UPI-SMS parser on-device, statement + Money Manager/Ivy CSV import — never SMS inbox permission) · #18 category budgets with pace + monthly household review · #19 renewal reminders (30d/7d/1d) + reserve health + vault expiry · #20 search/tags/split transactions/recurring templates · #21 password-encrypted backup (AES-GCM) to user's own storage + restore drill · #24 publish analysis/PRD update · #25 device smoke, screenshots, store-readiness.
+- **Next:** #22 goals engine reusing the reserve math + manual net-worth snapshot + FY/80C/80D summary export (summary only, no advice) · #23 two-phone sync preserving scopes/private hiding, building on INVITES_PLAN M2–M4 (E2EE vs RLS decision required).
+- **Later (only on evidence):** optional Account-Aggregator import via a partner, paid tier for sync/backup hosting (local core + export always free), widgets, Hindi UI, on-device vault OCR-lite.
+- **Explicit non-goals:** SMS inbox permission, ads/entry caps, loan/MF/insurance distribution, credit-score checks, live portfolio/market tracking, friend-group IOUs, bank-login/Gmail scraping, cloud account required to start.
 
 ## 4. Acceptance Criteria (Phase 1)
 - [x] Runs cleanly in Expo Go on both Android and iOS with zero custom native code.
