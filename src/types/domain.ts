@@ -102,6 +102,8 @@ export interface DevicePreferences {
   active_member_key: MemberKey;
   biometric_lock_enabled: boolean;
   has_initialized_seed: boolean;
+  /** UI-4/D4: first-run onboarding completed or skipped (device-only). */
+  has_completed_onboarding: boolean;
   theme_preference: ThemePreference;
 }
 

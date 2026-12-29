@@ -279,6 +279,11 @@ function QuickAddForm({ onClose, editing }: { onClose: () => void; editing: Tran
           <Chip key={acc.id} label={acc.name} selected={acc.id === accountId} onPress={() => setAccountId(acc.id)} />
         ))}
       </View>
+      {accounts.length === 0 ? (
+        <Text style={styles.selectedHint}>
+          No accounts yet — add one in Settings → Household → Accounts first.
+        </Text>
+      ) : null}
       {accountError ? <Text style={styles.error}>{accountError}</Text> : null}
 
       <Text style={styles.groupLabel}>Member</Text>

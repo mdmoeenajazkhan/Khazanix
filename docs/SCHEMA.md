@@ -37,9 +37,16 @@ Financial accounts used for transactions and renewals.
 - `name` (`TEXT`, NOT NULL)
 - `type` (`TEXT`, NOT NULL, `CHECK IN ('bank', 'credit_card', 'cash', 'upi')`)
 - `institution` (`TEXT`, nullable)
-- `opening_balance` (`REAL` / `numeric(14,2)`, NOT NULL, default `0`)
+- `opening_balance` (`REAL` / `numeric(14,2)`, NOT NULL, default `0`; credit-card amount owed is stored negative)
 - `last4` (`TEXT`, nullable)
 - `is_sample` (`INTEGER` / `smallint`, NOT NULL, default `0`)
+
+Accounts are never seeded by the base catalog (UI-4/D4): real accounts come
+from onboarding/Settings; the four demo accounts ship only with opt-in sample
+data at `is_sample = 1` and are purged by Clear Sample Data unless a user
+record references them. Pre-UI-4 installs may hold the demo accounts
+unflagged; they are reflagged only on exact seed identity (id, name, type,
+institution, opening balance, last4) with no non-sample references.
 
 ### 4. `categories`
 Two-level nested category tree (e.g., `Travel` → `Flights`, `Insurance` → `Term Life`).

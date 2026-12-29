@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Platform, StyleSheet, Switch, Text, View } from 'react-native';
 
+import { AccountFormSheet } from '../components/AccountFormSheet';
 import { Button, IconButton } from '../components/Button';
 import { Chip, SegmentedControl } from '../components/Chip';
 import { TextField } from '../components/Fields';
@@ -29,6 +30,8 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
   const {
     household,
     members,
+    accounts,
+    currencySymbol,
     snapshot,
     prefs,
     hasSampleData,
@@ -53,6 +56,7 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
     label: 'Checking...',
   });
   const [busy, setBusy] = useState(false);
+  const [accountFormOpen, setAccountFormOpen] = useState(false);
   const supabaseStatus = getSupabaseSyncReadiness();
 
   const householdName = householdNameDraft ?? household?.name ?? 'Our Family Finance';
@@ -164,7 +168,7 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
   const handleClearSample = () => {
     confirmAction(
       'Clear sample data?',
-      'Removes demo transactions, renewals, and sample vault records while keeping your household profile, accounts, and categories.',
+      'Removes demo transactions, renewals, sample vault records and the sample accounts. Your own accounts, entries, household profile and categories stay.',
       'Clear Sample Data',
       () => {
         void clearSampleData().then(() => {
@@ -206,13 +210,55 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
         <SegmentedControl<MemberKey>
           accessibilityLabel="Default author for new entries"
           value={prefs.active_member_key}
-          onChange={(key) => void updatePreferences({ active_member_key: key })}
+          onChange={(key) => {
+            void updatePreferences({ active_member_key: key });
+            showToast({ message: 'Default author updated.' });
+          }}
           options={[
             { key: 'me', label: meName || 'Me' },
             { key: 'spouse', label: spouseName || 'Spouse' },
           ]}
         />
+        <Text style={styles.groupLabel}>Display currency</Text>
+        <View style={styles.chipsWrap}>
+          {CURRENCY_OPTIONS.map((opt) => (
+            <Chip
+              key={opt.code}
+              label={`${opt.symbol} ${opt.code}`}
+              selected={opt.code === currencyCode}
+              accessibilityLabel={`Display currency ${opt.code}`}
+              onPress={() => {
+                void updateHousehold({ currency_code: opt.code, currency_symbol: opt.symbol });
+                showToast({ message: `Currency set to ${opt.code}.` });
+              }}
+            />
+          ))}
+        </View>
         <Button label="Save Profile" onPress={() => void handleSaveProfile()} />
+        <Text style={styles.groupLabel}>Accounts</Text>
+        {accounts.length === 0 ? (
+          <Text style={styles.actionDesc}>No accounts yet. Add your bank, card, UPI or cash.</Text>
+        ) : (
+          accounts.map((acc) => (
+            <ListRow
+              key={acc.id}
+              title={acc.name}
+              subtitle={`${acc.type.replace('_', ' ')} · opening ${currencySymbol}${Math.abs(acc.opening_balance).toLocaleString('en-IN')}`}
+              trailing={
+                acc.is_sample === 1 ? (
+                  <Badge label="Sample" color={colors.warning} backgroundColor={colors.warningSoft} />
+                ) : undefined
+              }
+            />
+          ))
+        )}
+        <Button
+          label="Add account"
+          icon="add"
+          variant="secondary"
+          accessibilityLabel="Add an account"
+          onPress={() => setAccountFormOpen(true)}
+        />
       </Card>
 
       <SectionHeader title="Appearance" subtitle="Applies on this device only" />
@@ -220,7 +266,10 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
         <SegmentedControl<ThemePreference>
           accessibilityLabel="Theme"
           value={preference}
-          onChange={(next) => void setPreference(next)}
+          onChange={(next) => {
+            void setPreference(next);
+            showToast({ message: 'Theme updated.' });
+          }}
           options={[
             { key: 'system', label: 'System' },
             { key: 'light', label: 'Light' },
@@ -230,19 +279,6 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
         <Text style={styles.actionDesc}>
           System follows your phone light/dark setting. Your choice is saved on this device.
         </Text>
-        <Text style={styles.groupLabel}>Display currency</Text>
-        <View style={styles.chipsWrap}>
-          {CURRENCY_OPTIONS.map((opt) => (
-            <Chip
-              key={opt.code}
-              label={`${opt.symbol} ${opt.code}`}
-              selected={opt.code === currencyCode}
-              onPress={() =>
-                void updateHousehold({ currency_code: opt.code, currency_symbol: opt.symbol })
-              }
-            />
-          ))}
-        </View>
       </Card>
 
       <SectionHeader title="Security" />
@@ -266,10 +302,7 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
             thumbColor={prefs.biometric_lock_enabled ? colors.primary : colors.textMuted}
           />
         </View>
-      </Card>
-
-      <SectionHeader title="Private entries" subtitle="What “Private” means today" />
-      <Card style={styles.card}>
+        <Text style={styles.groupLabel}>What “Private” means today</Text>
         <Text style={styles.actionDesc}>
           A private entry shows only in its owner&apos;s own view (tap their name at the top of
           Home or Ledger). It is hidden from the Combined view, from the other member&apos;s
@@ -309,7 +342,7 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
         <View style={styles.rowBetween}>
           <Text style={[styles.actionDesc, styles.flex]}>
             {hasSampleData
-              ? 'Demo household entries are currently loaded.'
+              ? 'Demo entries and sample accounts are currently loaded.'
               : 'No demo entries currently active.'}
           </Text>
           <Badge
@@ -318,15 +351,23 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
             backgroundColor={hasSampleData ? colors.warningSoft : colors.incomeSoft}
           />
         </View>
-        <View style={styles.row}>
+        {hasSampleData ? (
+          <Button label="Clear Sample Data" variant="danger" onPress={handleClearSample} />
+        ) : (
           <Button
             label="Load Sample Data"
             variant="secondary"
-            onPress={() => void loadSampleData()}
-            style={styles.flex}
+            onPress={() => {
+              void loadSampleData().then(() =>
+                showToast({ message: 'Sample data loaded — labelled Sample throughout.' })
+              );
+            }}
           />
-          <Button label="Clear Sample Data" variant="danger" onPress={handleClearSample} style={styles.flex} />
-        </View>
+        )}
+        <Text style={styles.actionDesc}>
+          Sample data is demo content for exploring. Clearing it also removes the sample
+          accounts; your own records are never touched.
+        </Text>
       </Card>
 
       <SectionHeader title="Advanced" subtitle="Family sync and storage details" />
@@ -344,6 +385,8 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
             ? 'Sync configuration found on this device.'
             : 'Family sync is not set up yet. Your records stay on this device.'}
         </Text>
+        <Text style={styles.advancedLine}>App version: 0.1.0</Text>
+        <Text style={styles.advancedLine}>Database schema: v1 (sync-ready)</Text>
         <Text style={styles.advancedLine}>
           Storage: {Platform.OS === 'web' ? 'browser storage (web preview)' : 'on-device database'}
         </Text>
@@ -359,6 +402,9 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
           visibility) for future delta sync.
         </Text>
       </Card>
+      {accountFormOpen ? (
+        <AccountFormSheet visible onClose={() => setAccountFormOpen(false)} />
+      ) : null}
     </Screen>
   );
 }

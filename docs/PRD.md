@@ -14,7 +14,7 @@ Couples and families in India juggle salaries, UPI/card spends, weekend trips, v
 ## 3. Scope Breakdown
 
 ### Phase 1 — Local-First MVP (Current)
-- **Zero-account onboarding:** Works 100% offline with realistic Indian household seed data and one-tap **Clear Sample Data**.
+- **Onboarding (UI-4/D4):** Works 100% offline. First run is skippable setup (household/member names → add real accounts with opening balances, or explicitly explore with labelled sample data → app-lock offer + backup reminder). Sample data is opt-in only, bannered, and one-tap removable including sample accounts. Existing installs are never forced through onboarding.
 - **Dashboard:** Combined / Mine / Spouse filter toggle, KPI cards (Income, Expenses, Net Cash Flow, Monthly Reserve Needed), parent-category breakdown bars, and upcoming 30–60 day renewals.
 - **Transactions Ledger:** Fast `+ Quick Add` modal remembering the last used account and defaulting to `shared`, nested categories (Income, Insurance, Auto & Vehicle, Travel, Home & Living, Healthcare), Bank/Credit Card/Cash/UPI accounts, Trip/Event tagging (e.g., `Goa Trip 2026`), search/filter, and soft delete.
 - **Renewals & Sinking Funds:** Track irregular/annual obligations, due dates, frequency, auto-calculated monthly reserve (`annual / 12`), urgency badges, and **Mark as Paid** flow (advances due date and optionally creates a matching transaction).
@@ -41,5 +41,5 @@ Couples and families in India juggle salaries, UPI/card spends, weekend trips, v
 - [x] Marking a renewal paid advances `next_due_date` safely (clamping month-end dates) and optionally logs an expense transaction linked via `renewal_id`.
 - [x] Exporting JSON → importing JSON merges cleanly with zero duplicate rows using LWW.
 - [x] Deleting a record sets `is_deleted = 1` instead of hard-deleting user rows.
-- [x] Clearing sample data removes demo transactions/renewals/attachments while preserving household profile, accounts, and categories.
+- [x] Clearing sample data removes demo transactions/renewals/attachments and the sample accounts, while preserving household profile, user accounts, and categories (a sample account referenced by a user record is kept rather than orphaning it).
 - [x] No secrets, service role keys, or real financial files are committed to git.

@@ -1,6 +1,7 @@
 import {
   CURRENCY_OPTIONS,
   type Account,
+  type Attachment,
   type Category,
   type CategoryBreakdownItem,
   type DashboardMetrics,
@@ -734,4 +735,181 @@ export function applyTransactionUpdate(
 /** Undo of a soft delete: same record, active again, updated_at refreshed. */
 export function applyTransactionRestore(existing: Transaction, updatedAt: string): Transaction {
   return { ...existing, is_deleted: 0, updated_at: updatedAt };
+}
+
+/* ------------------------------------------------------------------ */
+/* UI-4: renewals grouping/progress, vault search, edit metadata      */
+/* ------------------------------------------------------------------ */
+
+
+export type RenewalGroupKey = 'overdue' | 'due_30' | 'later';
+export interface RenewalGroup { key: RenewalGroupKey; label: string; renewals: RecurringRenewal[]; }
+
+/** Due-date ordered groups: Overdue (<0d), Due in 30 days (0–30d), Later (>30d). */
+export function groupRenewalsByDue(
+  renewals: RecurringRenewal[],
+  referenceDate: Date = new Date()
+): RenewalGroup[] {
+  const sorted = renewals
+    .filter((r) => r.is_deleted === 0)
+    .slice()
+    .sort((a, b) => a.next_due_date.localeCompare(b.next_due_date) || a.title.localeCompare(b.title));
+  const groups: RenewalGroup[] = [
+    { key: 'overdue', label: 'Overdue', renewals: [] },
+    { key: 'due_30', label: 'Due in 30 days', renewals: [] },
+    { key: 'later', label: 'Later', renewals: [] },
+  ];
+  for (const renewal of sorted) {
+    const days = daysUntilDate(renewal.next_due_date, referenceDate);
+    groups[days < 0 ? 0 : days <= 30 ? 1 : 2].renewals.push(renewal);
+  }
+  return groups.filter((g) => g.renewals.length > 0);
+}
+
+function shiftMonthsIso(isoDate: string, deltaMonths: number): string {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const total = y * 12 + (m - 1) + deltaMonths;
+  const ty = Math.floor(total / 12);
+  const tm = total % 12;
+  const day = Math.min(d, lastDayOfMonth(ty, tm));
+  return isoOf(ty, tm, day);
+}
+
+export interface ReserveProgress {
+  /** Amount that should be set aside by now, capped at the renewal amount. */
+  setAside: number;
+  target: number;
+  fraction: number;
+  monthsElapsed: number;
+  cycleMonths: number;
+}
+
+/**
+ * Sinking-fund progress for the current cycle: elapsed share of the cycle
+ * (from cycle start, or last payment if later) × monthly reserve, capped.
+ * Overdue renewals read as fully set aside — the money should be ready.
+ */
+export function reserveProgressForRenewal(
+  renewal: Pick<RecurringRenewal, 'amount' | 'frequency' | 'next_due_date' | 'last_paid_at'>,
+  referenceDate: Date = new Date()
+): ReserveProgress {
+  const cycleMonths = MONTHS_BY_FREQUENCY[renewal.frequency];
+  const target = Math.max(0, renewal.amount);
+  const due = renewal.next_due_date;
+  let start = shiftMonthsIso(due, -cycleMonths);
+  if (renewal.last_paid_at && renewal.last_paid_at > start && renewal.last_paid_at < due) {
+    start = renewal.last_paid_at;
+  }
+  const today = todayIsoDate(referenceDate);
+  const totalDays = Math.max(1, daysUntilDate(due, parseIsoDateLocal(start)));
+  const elapsedDays = Math.min(totalDays, Math.max(0, daysUntilDate(today, parseIsoDateLocal(start))));
+  const fraction = target === 0 ? 1 : elapsedDays / totalDays;
+  return {
+    setAside: Math.min(target, target * fraction),
+    target,
+    fraction,
+    monthsElapsed: fraction * cycleMonths,
+    cycleMonths,
+  };
+}
+
+export interface RenewalEditFields {
+  title: string;
+  category_id: string;
+  account_id: string | null;
+  amount: number;
+  frequency: RenewalFrequency;
+  next_due_date: string;
+  auto_debit: boolean;
+  provider: string | null;
+  policy_number: string | null;
+  notes: string | null;
+  visibility: RecurringRenewal['visibility'];
+}
+
+/** Edit preserving id/household_id/created_by/is_deleted/last_paid_at/is_sample. */
+export function applyRenewalUpdate(
+  existing: RecurringRenewal,
+  fields: RenewalEditFields,
+  updatedAt: string
+): RecurringRenewal {
+  return {
+    ...existing,
+    title: fields.title.trim(),
+    category_id: fields.category_id,
+    account_id: fields.account_id,
+    amount: Math.abs(fields.amount),
+    frequency: fields.frequency,
+    next_due_date: fields.next_due_date,
+    auto_debit: fields.auto_debit ? 1 : 0,
+    provider: fields.provider?.trim() || null,
+    policy_number: fields.policy_number?.trim() || null,
+    notes: fields.notes?.trim() || null,
+    visibility: fields.visibility,
+    updated_at: updatedAt,
+  };
+}
+
+export function applyRenewalRestore(existing: RecurringRenewal, updatedAt: string): RecurringRenewal {
+  return { ...existing, is_deleted: 0, updated_at: updatedAt };
+}
+
+export interface AttachmentEditFields {
+  title: string;
+  attachment_type: Attachment['attachment_type'];
+  linked_entity_type: Attachment['linked_entity_type'];
+  linked_entity_id: string | null;
+  file_name: string | null;
+  mime_type: string | null;
+  local_file_uri: string | null;
+  provider: string | null;
+  policy_number: string | null;
+  notes: string | null;
+  visibility: Attachment['visibility'];
+}
+
+/** Edit/attach preserving id/household_id/created_by/is_deleted/is_sample. */
+export function applyAttachmentUpdate(
+  existing: Attachment,
+  fields: AttachmentEditFields,
+  updatedAt: string
+): Attachment {
+  return {
+    ...existing,
+    title: fields.title.trim(),
+    attachment_type: fields.attachment_type,
+    linked_entity_type: fields.linked_entity_type,
+    linked_entity_id: fields.linked_entity_id,
+    file_name: fields.file_name?.trim() || null,
+    mime_type: fields.mime_type?.trim() || null,
+    local_file_uri: fields.local_file_uri,
+    provider: fields.provider?.trim() || null,
+    policy_number: fields.policy_number?.trim() || null,
+    notes: fields.notes?.trim() || null,
+    visibility: fields.visibility,
+    updated_at: updatedAt,
+  };
+}
+
+export function applyAttachmentRestore(existing: Attachment, updatedAt: string): Attachment {
+  return { ...existing, is_deleted: 0, updated_at: updatedAt };
+}
+
+export function isImageAttachment(item: Pick<Attachment, 'mime_type' | 'file_name' | 'local_file_uri'>): boolean {
+  if (!item.local_file_uri) return false;
+  if (item.mime_type?.startsWith('image/')) return true;
+  return /\.(jpe?g|png|gif|webp|heic|heif)$/i.test(item.file_name ?? item.local_file_uri);
+}
+
+/** Every whitespace-separated token must match title/provider/policy/file/notes/type. */
+export function searchVaultItems<T extends Attachment>(items: T[], query: string): T[] {
+  const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return items;
+  return items.filter((item) => {
+    const haystack = [
+      item.title, item.provider, item.policy_number, item.file_name,
+      item.notes, item.attachment_type,
+    ].filter(Boolean).join(' ').toLowerCase();
+    return tokens.every((token) => haystack.includes(token));
+  });
 }

@@ -57,6 +57,21 @@ export interface CreateRenewalInput {
   visibility?: Visibility;
 }
 
+export interface UpdateRenewalInput {
+  id: string;
+  title: string;
+  category_id: string;
+  account_id?: string | null;
+  amount: number;
+  frequency: RenewalFrequency;
+  next_due_date: string;
+  auto_debit?: boolean;
+  provider?: string | null;
+  policy_number?: string | null;
+  notes?: string | null;
+  visibility?: Visibility;
+}
+
 export interface CreateAttachmentInput {
   title: string;
   attachment_type: AttachmentType;
@@ -69,6 +84,21 @@ export interface CreateAttachmentInput {
   policy_number?: string | null;
   notes?: string | null;
   created_by: MemberKey;
+  visibility?: Visibility;
+}
+
+export interface UpdateAttachmentInput {
+  id: string;
+  title: string;
+  attachment_type: AttachmentType;
+  linked_entity_type?: LinkedEntityType | null;
+  linked_entity_id?: string | null;
+  file_name?: string | null;
+  mime_type?: string | null;
+  local_file_uri?: string | null;
+  provider?: string | null;
+  policy_number?: string | null;
+  notes?: string | null;
   visibility?: Visibility;
 }
 
@@ -117,11 +147,17 @@ export interface KhazanixRepository {
   restoreTransaction(id: string): Promise<void>;
 
   createRenewal(input: CreateRenewalInput): Promise<RecurringRenewal>;
+  /** Edit preserving id/household_id/created_by/last_paid_at; refreshes updated_at. */
+  updateRenewal(input: UpdateRenewalInput): Promise<RecurringRenewal>;
   markRenewalPaid(options: MarkRenewalPaidOptions): Promise<void>;
   softDeleteRenewal(id: string): Promise<void>;
+  restoreRenewal(id: string): Promise<void>;
 
   createAttachment(input: CreateAttachmentInput): Promise<Attachment>;
+  /** Edit/attach preserving id/household_id/created_by; refreshes updated_at. */
+  updateAttachment(input: UpdateAttachmentInput): Promise<Attachment>;
   softDeleteAttachment(id: string): Promise<void>;
+  restoreAttachment(id: string): Promise<void>;
 
   loadSampleData(): Promise<void>;
   clearSampleData(): Promise<void>;
