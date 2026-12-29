@@ -1,15 +1,17 @@
 import { Ionicons } from '@expo/vector-icons';
-import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { createBottomTabNavigator, type BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { DarkTheme, DefaultTheme, NavigationContainer } from '@react-navigation/native';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button } from './src/components/Button';
 import { Avatar, Skeleton } from './src/components/ListRow';
+import { QuickAddModal } from './src/components/QuickAddModal';
+import { BottomSheet } from './src/components/Screen';
 import { ToastProvider } from './src/components/Toast';
-import { spacing, typography, type ThemeColors } from './src/constants/theme';
+import { MIN_TOUCH_TARGET, radius, spacing, typography, type ThemeColors } from './src/constants/theme';
 import { AppDataProvider, useAppData } from './src/context/AppDataContext';
 import { ThemeProvider, useTheme, useThemedStyles } from './src/context/ThemeContext';
 import { DashboardScreen } from './src/screens/DashboardScreen';
@@ -18,18 +20,121 @@ import { SettingsScreen } from './src/screens/SettingsScreen';
 import { TransactionsScreen } from './src/screens/TransactionsScreen';
 import { VaultScreen } from './src/screens/VaultScreen';
 import { promptBiometricAuth } from './src/services/biometricService';
+import { overdueRenewalCount } from './src/utils/finance';
 
 const Tab = createBottomTabNavigator();
 
-function AppShell() {
-  const { loading, error, prefs, household, members } = useAppData();
-  const { colors, scheme } = useTheme();
+export interface LedgerCategoryFilter {
+  categoryId: string;
+  categoryName: string;
+}
+
+const TAB_ICONS: Record<string, { active: keyof typeof Ionicons.glyphMap; inactive: keyof typeof Ionicons.glyphMap }> = {
+  Home: { active: 'home', inactive: 'home-outline' },
+  Ledger: { active: 'list', inactive: 'list-outline' },
+  Renewals: { active: 'calendar', inactive: 'calendar-outline' },
+  Vault: { active: 'folder-open', inactive: 'folder-open-outline' },
+};
+
+/**
+ * Centre-+ tab bar (UI-2, decision D3): Home / Ledger / + / Renewals / Vault.
+ * The + opens Quick Add in one tap from every tab; long-press offers
+ * Add Renewal / Add to Vault. Settings lives behind the header avatar.
+ */
+function CentrePlusTabBar({
+  state,
+  navigation,
+  onQuickAdd,
+  onLongPressAdd,
+  overdueCount,
+}: BottomTabBarProps & {
+  onQuickAdd: () => void;
+  onLongPressAdd: () => void;
+  overdueCount: number;
+}) {
+  const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
   const insets = useSafeAreaInsets();
+
+  const renderTab = (routeName: string) => {
+    const index = state.routes.findIndex((r) => r.name === routeName);
+    const focused = state.index === index;
+    const icons = TAB_ICONS[routeName];
+    const showBadge = routeName === 'Renewals' && overdueCount > 0;
+    return (
+      <Pressable
+        key={routeName}
+        accessibilityRole="tab"
+        accessibilityLabel={
+          showBadge ? `${routeName}, ${overdueCount} overdue` : routeName
+        }
+        accessibilityState={{ selected: focused }}
+        onPress={() => navigation.navigate(routeName)}
+        style={({ pressed }) => [styles.tabItem, pressed && styles.pressed]}
+      >
+        <View>
+          <Ionicons
+            name={focused ? icons.active : icons.inactive}
+            size={24}
+            color={focused ? colors.primary : colors.textMuted}
+          />
+          {showBadge ? (
+            <View style={styles.badge}>
+              <Text style={styles.badgeText}>{overdueCount > 9 ? '9+' : overdueCount}</Text>
+            </View>
+          ) : null}
+        </View>
+        <Text style={[styles.tabLabel, focused && styles.tabLabelActive]}>{routeName}</Text>
+      </Pressable>
+    );
+  };
+
+  return (
+    <View
+      style={[
+        styles.tabBar,
+        { paddingBottom: insets.bottom > 0 ? insets.bottom : spacing.sm },
+      ]}
+    >
+      {renderTab('Home')}
+      {renderTab('Ledger')}
+      <View style={styles.centreWrap}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Add entry"
+          accessibilityHint="Opens Quick Add. Long-press for renewal or vault options."
+          onPress={onQuickAdd}
+          onLongPress={onLongPressAdd}
+          delayLongPress={350}
+          style={({ pressed }) => [styles.centreButton, pressed && styles.pressed]}
+        >
+          <Ionicons name="add" size={30} color={colors.onPrimary} />
+        </Pressable>
+        <Text style={styles.tabLabel}>Add</Text>
+      </View>
+      {renderTab('Renewals')}
+      {renderTab('Vault')}
+    </View>
+  );
+}
+
+function AppShell() {
+  const { loading, error, prefs, household, members, renewals } = useAppData();
+  const { colors, scheme } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const [hasUnlockedThisSession, setHasUnlockedThisSession] = useState(false);
   const promptedRef = useRef(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [renewalAddToken, setRenewalAddToken] = useState(0);
+  const [vaultAddToken, setVaultAddToken] = useState(0);
+  const [ledgerCategoryFilter, setLedgerCategoryFilter] =
+    useState<LedgerCategoryFilter | null>(null);
+  const navigationRef = useRef<{ navigate: (name: string) => void } | null>(null);
 
   const isLocked = !loading && prefs.biometric_lock_enabled && !hasUnlockedThisSession;
+  const overdueCount = useMemo(() => overdueRenewalCount(renewals), [renewals]);
 
   useEffect(() => {
     if (!isLocked || promptedRef.current) return;
@@ -53,6 +158,13 @@ function AppShell() {
       },
     };
   }, [colors, scheme]);
+
+  const openSettings = useCallback(() => setSettingsOpen(true), []);
+  const openQuickAdd = useCallback(() => setQuickAddOpen(true), []);
+  const openLedgerCategory = useCallback((categoryId: string, categoryName: string) => {
+    setLedgerCategoryFilter({ categoryId, categoryName });
+    navigationRef.current?.navigate('Ledger');
+  }, []);
 
   if (loading) {
     return (
@@ -104,45 +216,106 @@ function AppShell() {
   }
 
   return (
-    <NavigationContainer theme={navigationTheme}>
-      <Tab.Navigator
-        screenOptions={({ route }) => ({
-          headerShown: false,
-          tabBarStyle: {
-            backgroundColor: colors.surface,
-            borderTopColor: colors.border,
-            borderTopWidth: 1,
-            height: 56 + insets.bottom,
-            paddingBottom: insets.bottom > 0 ? insets.bottom : 8,
-            paddingTop: 6,
-          },
-          tabBarActiveTintColor: colors.primary,
-          tabBarInactiveTintColor: colors.textMuted,
-          tabBarLabelStyle: { fontSize: 12, fontWeight: '600' },
-          tabBarIcon: ({ color, size, focused }) => {
-            let iconName: keyof typeof Ionicons.glyphMap = 'home-outline';
-            if (route.name === 'Dashboard') {
-              iconName = focused ? 'pie-chart' : 'pie-chart-outline';
-            } else if (route.name === 'Ledger') {
-              iconName = focused ? 'list' : 'list-outline';
-            } else if (route.name === 'Renewals') {
-              iconName = focused ? 'calendar' : 'calendar-outline';
-            } else if (route.name === 'Vault') {
-              iconName = focused ? 'folder-open' : 'folder-open-outline';
-            } else if (route.name === 'Settings') {
-              iconName = focused ? 'settings' : 'settings-outline';
-            }
-            return <Ionicons name={iconName} size={size} color={color} />;
-          },
-        })}
+    <View style={styles.flex}>
+      <NavigationContainer
+        theme={navigationTheme}
+        ref={(ref) => {
+          navigationRef.current = ref as { navigate: (name: string) => void } | null;
+        }}
       >
-        <Tab.Screen name="Dashboard" component={DashboardScreen} />
-        <Tab.Screen name="Ledger" component={TransactionsScreen} />
-        <Tab.Screen name="Renewals" component={RenewalsScreen} />
-        <Tab.Screen name="Vault" component={VaultScreen} />
-        <Tab.Screen name="Settings" component={SettingsScreen} />
-      </Tab.Navigator>
-    </NavigationContainer>
+        <Tab.Navigator
+          screenOptions={{ headerShown: false }}
+          tabBar={(props) => (
+            <CentrePlusTabBar
+              {...props}
+              onQuickAdd={openQuickAdd}
+              onLongPressAdd={() => setAddMenuOpen(true)}
+              overdueCount={overdueCount}
+            />
+          )}
+        >
+          <Tab.Screen name="Home">
+            {() => (
+              <DashboardScreen
+                onOpenSettings={openSettings}
+                onQuickAdd={openQuickAdd}
+                onOpenLedgerCategory={openLedgerCategory}
+              />
+            )}
+          </Tab.Screen>
+          <Tab.Screen name="Ledger">
+            {() => (
+              <TransactionsScreen
+                onOpenSettings={openSettings}
+                onQuickAdd={openQuickAdd}
+                categoryFilter={ledgerCategoryFilter}
+                onClearCategoryFilter={() => setLedgerCategoryFilter(null)}
+              />
+            )}
+          </Tab.Screen>
+          <Tab.Screen name="Renewals">
+            {() => (
+              <RenewalsScreen
+                onOpenSettings={openSettings}
+                addRequestToken={renewalAddToken}
+                onAddRequestHandled={() => setRenewalAddToken(0)}
+              />
+            )}
+          </Tab.Screen>
+          <Tab.Screen name="Vault">
+            {() => (
+              <VaultScreen
+                onOpenSettings={openSettings}
+                addRequestToken={vaultAddToken}
+                onAddRequestHandled={() => setVaultAddToken(0)}
+              />
+            )}
+          </Tab.Screen>
+        </Tab.Navigator>
+      </NavigationContainer>
+
+      {settingsOpen ? (
+        <View style={styles.settingsOverlay}>
+          <SettingsScreen onBack={() => setSettingsOpen(false)} />
+        </View>
+      ) : null}
+
+      <QuickAddModal visible={quickAddOpen} onClose={() => setQuickAddOpen(false)} />
+
+      <BottomSheet visible={addMenuOpen} title="Add" onClose={() => setAddMenuOpen(false)}>
+        <Button
+          label="Add entry"
+          icon="receipt-outline"
+          accessibilityLabel="Add income or expense entry"
+          onPress={() => {
+            setAddMenuOpen(false);
+            setQuickAddOpen(true);
+          }}
+        />
+        <Button
+          label="Add renewal"
+          icon="calendar-outline"
+          variant="secondary"
+          accessibilityLabel="Add a renewal or annual bill"
+          onPress={() => {
+            setAddMenuOpen(false);
+            navigationRef.current?.navigate('Renewals');
+            setRenewalAddToken((token) => token + 1);
+          }}
+        />
+        <Button
+          label="Add to Vault"
+          icon="folder-open-outline"
+          variant="secondary"
+          accessibilityLabel="Add a document to the Vault"
+          onPress={() => {
+            setAddMenuOpen(false);
+            navigationRef.current?.navigate('Vault');
+            setVaultAddToken((token) => token + 1);
+          }}
+        />
+      </BottomSheet>
+    </View>
   );
 }
 
@@ -170,6 +343,7 @@ export default function App() {
 
 const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
+    flex: { flex: 1, backgroundColor: colors.background },
     center: {
       flex: 1,
       backgroundColor: colors.background,
@@ -183,4 +357,56 @@ const createStyles = (colors: ThemeColors) =>
     centerText: { ...typography.body, color: colors.textMuted, textAlign: 'center' },
     detailText: { ...typography.caption, color: colors.textMuted, textAlign: 'center' },
     memberRow: { flexDirection: 'row', gap: spacing.sm },
+    settingsOverlay: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      backgroundColor: colors.background,
+    },
+    tabBar: {
+      flexDirection: 'row',
+      alignItems: 'flex-end',
+      backgroundColor: colors.surface,
+      borderTopColor: colors.border,
+      borderTopWidth: 1,
+      paddingTop: spacing.xs,
+      paddingHorizontal: spacing.sm,
+    },
+    tabItem: {
+      flex: 1,
+      minHeight: MIN_TOUCH_TARGET + 8,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 2,
+    },
+    tabLabel: { ...typography.caption, color: colors.textMuted, fontWeight: '600' },
+    tabLabelActive: { color: colors.primary },
+    centreWrap: { flex: 1, alignItems: 'center', gap: 2 },
+    centreButton: {
+      width: 56,
+      height: 56,
+      borderRadius: radius.pill,
+      backgroundColor: colors.primary,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginTop: -22,
+      borderWidth: 3,
+      borderColor: colors.background,
+    },
+    badge: {
+      position: 'absolute',
+      top: -5,
+      right: -10,
+      minWidth: 18,
+      height: 18,
+      borderRadius: radius.pill,
+      backgroundColor: colors.danger,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: 4,
+    },
+    badgeText: { ...typography.caption, color: colors.white, fontWeight: '700', fontSize: 12 },
+    pressed: { opacity: 0.7 },
   });

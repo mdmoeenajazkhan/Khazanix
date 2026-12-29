@@ -15,11 +15,11 @@ npm run export:web        # Verify optional Expo Web / PWA static bundle
 ```
 
 ## Folder Map
-- `App.tsx` — Root shell: `SafeAreaProvider`, `AppDataProvider`, biometric lock gate, 5-tab navigator.
+- `App.tsx` — Root shell: `SafeAreaProvider`, `AppDataProvider`, biometric lock gate, centre-+ tab navigator (Home/Ledger/+/Renewals/Vault; Settings behind header avatar, UI-2/D3).
 - `src/types/domain.ts` — Shared TypeScript domain interfaces & `SyncMetadata` contract.
 - `src/constants/theme.ts` — Warm-ledger light/dark design tokens (gold/emerald, WCAG AA), spacing, radii, typography. Theme choice is a device preference via `src/context/ThemeContext.tsx`; screens use `useTheme()`/`useThemedStyles()`, never static colours.
 - `src/utils/id.ts` — Client-side UUID generator (`expo-crypto`).
-- `src/utils/finance.ts` — Pure currency (`₹` / `en-IN`), sinking-fund math, date advancement, dashboard rollups.
+- `src/utils/finance.ts` — Pure currency (`₹` / `en-IN`), sinking-fund math, date advancement, period ranges (month/FY/custom), range-aware dashboard rollups, account balances, insight/cash-flow/due-next helpers.
 - `src/utils/sync.ts` — LWW conflict resolution, delta sync filters, RFC 4180 CSV & JSON backup validator.
 - `src/db/schema.ts` — Versioned `expo-sqlite` DDL migrations (`PRAGMA user_version`).
 - `src/db/seedData.ts` — Base accounts/nested categories + realistic Indian household sample data (`is_sample = 1`).
@@ -28,8 +28,8 @@ npm run export:web        # Verify optional Expo Web / PWA static bundle
 - `src/db/webRepository.ts` — Expo Web/PWA `localStorage` fallback (selected via `src/db/index.web.ts`).
 - `src/services/` — Cross-platform backup (`expo-file-system` + `expo-sharing`), biometrics (`expo-local-authentication`), vault attachments (`expo-image-picker` + `expo-document-picker`), and env-only Supabase readiness checker.
 - `src/context/AppDataContext.tsx` — Reactive state store + household scope toggle (`combined` | `me` | `spouse`).
-- `src/components/` — Design-system library (`Screen`/`AppHeader`/`BottomSheet`, `Button`, `Chip`/`SegmentedControl`, `Fields`, `ListRow`/`MoneyText`/`Avatar`, `Toast`, `UiPrimitives`) plus `ScopeToggle`, `QuickAddModal`. Screens compose these; no screen-local chip/input/button/sheet styles.
-- `src/screens/` — `DashboardScreen`, `TransactionsScreen`, `RenewalsScreen`, `VaultScreen`, `SettingsScreen`.
+- `src/components/` — Design-system library (`Screen`/`AppHeader`/`BottomSheet`, `Button`, `Chip`/`SegmentedControl`, `Fields`, `ListRow`/`MoneyText`/`Avatar`, `Toast`, `UiPrimitives`) plus `ScopeToggle`, `QuickAddModal`, `Charts` (custom-View donut/cash-flow, D5), `DetailSheets`, `HeaderActions`. Screens compose these; no screen-local chip/input/button/sheet styles.
+- `src/screens/` — `DashboardScreen` (Home), `TransactionsScreen` (Ledger), `RenewalsScreen`, `VaultScreen`, `SettingsScreen` (avatar overlay, not a tab).
 - `supabase/migrations/001_init.sql` — Draft PostgreSQL schema + Row-Level Security (RLS) policies for Phase 2/3.
 - `docs/` — Product, architecture, schema, security, and ADR documentation.
 - `.agent/skills/` — Modular Google Antigravity skills for schema, sync, UI, and QA workflows.

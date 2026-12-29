@@ -84,7 +84,7 @@ In **Settings → Backup & Export**:
 ## Roadmap
 
 - **Phase 1 — Local-First MVP (Current `0.1.0`):**
-  Dashboard, Ledger (`+ Quick Add`, nested categories, trip tagging), Renewals & Sinking Funds, Receipts & Policy Vault, Biometric Lock placeholder, JSON/CSV Backup & Restore, Indian household sample data.
+  Home (period-scoped net/balances/category donut/cash-flow/due-next), Ledger (nested categories, trip tagging), centre-+ Quick Add (long-press: renewal/vault), Renewals & Sinking Funds, Receipts & Policy Vault, Settings behind the household avatar, light/dark/system warm-ledger themes, Biometric Lock, JSON/CSV Backup & Restore, Indian household sample data. UI phases UI-1 (design system) and UI-2 (navigation + Home) implemented per `docs/DESIGN.md`; UI-3/UI-4 planned.
 - **Phase 2 — Family Cloud Sync (Supabase Free Tier):**
   Auth sign-in for owner + spouse, delta sync (`updated_at > last_synced_at`), offline mutation queue, private vs. shared Row-Level Security policies (`supabase/migrations/001_init.sql`), and encrypted Supabase Storage for vault PDFs/photos.
 - **Phase 3 — Insights & Automation:**

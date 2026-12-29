@@ -1,10 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { Button, IconButton } from '../components/Button';
 import { Chip } from '../components/Chip';
 import { AmountField, DateField, TextField } from '../components/Fields';
 import { MoneyText } from '../components/ListRow';
+import { SettingsAvatarButton } from '../components/HeaderActions';
 import { AppHeader, BottomSheet, Screen } from '../components/Screen';
 import { ScopeToggle } from '../components/ScopeToggle';
 import { useToast } from '../components/Toast';
@@ -30,7 +31,15 @@ import { dateInputError, parseAmountInput } from '../utils/input';
 
 const FREQUENCIES: RenewalFrequency[] = ['annual', 'half_yearly', 'quarterly', 'monthly'];
 
-export function RenewalsScreen() {
+export function RenewalsScreen({
+  onOpenSettings,
+  addRequestToken = 0,
+  onAddRequestHandled,
+}: {
+  onOpenSettings: () => void;
+  addRequestToken?: number;
+  onAddRequestHandled?: () => void;
+}) {
   const {
     renewals,
     categories,
@@ -75,7 +84,7 @@ export function RenewalsScreen() {
   );
   const fmt = (value: number) => formatCurrency(value, currencySymbol, currencyCode);
 
-  const openAddModal = () => {
+  const openAddModal = useCallback(() => {
     setTitle('');
     setAmount('');
     setFrequency('annual');
@@ -87,7 +96,17 @@ export function RenewalsScreen() {
     setCategoryId(expenseCategories[0]?.id ?? '');
     setAccountId(prefs.last_used_account_id ?? accounts[0]?.id ?? '');
     setAddOpen(true);
-  };
+  }, [accounts, expenseCategories, prefs.last_used_account_id]);
+
+  // Centre-+ long-press "Add renewal" (App.tsx) opens this sheet.
+  const handledTokenRef = useRef(0);
+  useEffect(() => {
+    if (addRequestToken > 0 && addRequestToken !== handledTokenRef.current) {
+      handledTokenRef.current = addRequestToken;
+      openAddModal();
+      onAddRequestHandled?.();
+    }
+  }, [addRequestToken, onAddRequestHandled, openAddModal]);
 
   const parsedAmount = parseAmountInput(amount);
   const handleCreateRenewal = async () => {
@@ -154,7 +173,12 @@ export function RenewalsScreen() {
       <AppHeader
         title="Renewals & Annual Bills"
         subtitle="Plan annual bills month by month"
-        right={<Button label="Add" icon="add" accessibilityLabel="Add renewal" onPress={openAddModal} />}
+        right={
+          <View style={styles.headerActions}>
+            <Button label="Add" icon="add" accessibilityLabel="Add renewal" onPress={openAddModal} />
+            <SettingsAvatarButton onPress={onOpenSettings} />
+          </View>
+        }
       />
       <ScopeToggle />
       <Card style={styles.summaryCard}>
@@ -347,6 +371,7 @@ export function RenewalsScreen() {
 const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     flex: { flex: 1 },
+    headerActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
     summaryCard: { gap: spacing.sm, borderColor: colors.reserve },
     summaryRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
     divider: { width: 1, alignSelf: 'stretch', backgroundColor: colors.border },

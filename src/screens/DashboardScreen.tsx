@@ -1,27 +1,60 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useMemo, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { Button } from '../components/Button';
-import { MoneyText, ProgressBar } from '../components/ListRow';
-import { QuickAddModal } from '../components/QuickAddModal';
+import { CashFlowBars, DonutChart } from '../components/Charts';
+import { RenewalDetailSheet, TransactionDetailSheet } from '../components/DetailSheets';
+import { DateField } from '../components/Fields';
+import { SettingsAvatarButton } from '../components/HeaderActions';
+import { Avatar, ListRow, MoneyText, ProgressBar, RowChevron, Skeleton } from '../components/ListRow';
 import { AppHeader, Screen } from '../components/Screen';
 import { ScopeToggle } from '../components/ScopeToggle';
 import { Badge, Card, EmptyState, SectionHeader } from '../components/UiPrimitives';
 import { radius, spacing, typography, type ThemeColors } from '../constants/theme';
 import { useAppData } from '../context/AppDataContext';
 import { useTheme, useThemedStyles } from '../context/ThemeContext';
+import type { RecurringRenewal, Transaction } from '../types/domain';
 import {
+  computeAccountBalances,
   computeDashboardMetrics,
+  computeHomeInsight,
   daysUntilDate,
+  dueNextRenewals,
   formatCurrency,
   formatShortDate,
+  getCategoryDisplayName,
+  monthlyCashFlowSeries,
   monthlyReserveForRenewal,
+  periodRange,
+  recentTransactions,
+  todayIsoDate,
+  type PeriodKey,
 } from '../utils/finance';
+import { dateInputError } from '../utils/input';
+import { Chip } from '../components/Chip';
 
-export function DashboardScreen() {
+const PERIODS: { key: PeriodKey; label: string }[] = [
+  { key: 'this_month', label: 'This month' },
+  { key: 'last_month', label: 'Last month' },
+  { key: 'this_fy', label: 'This FY' },
+  { key: 'custom', label: 'Custom' },
+];
+
+export interface HomeScreenProps {
+  onOpenSettings: () => void;
+  onQuickAdd: () => void;
+  onOpenLedgerCategory: (categoryId: string, categoryName: string) => void;
+}
+
+/**
+ * Home (UI-2, DESIGN.md §5.3): answers left / where / due for the selected
+ * period. Centre-+ navigation lives in App.tsx.
+ */
+export function DashboardScreen({ onOpenSettings, onQuickAdd, onOpenLedgerCategory }: HomeScreenProps) {
   const {
+    loading,
     household,
+    accounts,
     transactions,
     renewals,
     categories,
@@ -33,62 +66,70 @@ export function DashboardScreen() {
   } = useAppData();
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
-  const [quickAddOpen, setQuickAddOpen] = useState(false);
+
+  const [periodKey, setPeriodKey] = useState<PeriodKey>('this_month');
+  const [customStart, setCustomStart] = useState(() => periodRange('this_month').start);
+  const [customEnd, setCustomEnd] = useState(() => todayIsoDate());
+  const [customTouched, setCustomTouched] = useState(false);
+  const [selectedRenewal, setSelectedRenewal] = useState<RecurringRenewal | null>(null);
+  const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
+
+  const customValid = !dateInputError(customStart) && !dateInputError(customEnd);
+  const range = useMemo(
+    () =>
+      periodKey === 'custom' && customValid
+        ? periodRange('custom', new Date(), { start: customStart, end: customEnd })
+        : periodRange(periodKey === 'custom' ? 'this_month' : periodKey),
+    [periodKey, customStart, customEnd, customValid]
+  );
 
   const metrics = useMemo(
-    () => computeDashboardMetrics(transactions, renewals, categories, scope),
-    [transactions, renewals, categories, scope]
+    () => computeDashboardMetrics(transactions, renewals, categories, scope, new Date(), range),
+    [transactions, renewals, categories, scope, range]
   );
+  const balances = useMemo(
+    () => computeAccountBalances(accounts, transactions),
+    [accounts, transactions]
+  );
+  const insight = useMemo(
+    () => computeHomeInsight(transactions, categories, scope, range),
+    [transactions, categories, scope, range]
+  );
+  const cashFlow = useMemo(
+    () => monthlyCashFlowSeries(transactions, scope, 6),
+    [transactions, scope]
+  );
+  const dueNext = useMemo(() => dueNextRenewals(renewals, scope, 60), [renewals, scope]);
+  const recent = useMemo(() => recentTransactions(transactions, scope, 5), [transactions, scope]);
+  const categoryMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
   const fmt = (value: number) => formatCurrency(value, currencySymbol, currencyCode);
+  const periodNoun =
+    periodKey === 'this_month'
+      ? 'this month'
+      : periodKey === 'last_month'
+        ? 'last month'
+        : periodKey === 'this_fy'
+          ? 'this financial year'
+          : 'in this period';
+  const topCategories = metrics.categoryBreakdown.slice(0, 5);
 
-  const kpis = [
-    {
-      label: 'Income',
-      icon: 'arrow-down-circle-outline' as const,
-      color: colors.income,
-      amount: metrics.totalIncome,
-      signed: true,
-      hint: scope === 'combined' ? 'Household inflow' : `${getMemberLabel(scope)} inflow`,
-    },
-    {
-      label: 'Expenses',
-      icon: 'arrow-up-circle-outline' as const,
-      color: colors.expense,
-      amount: -metrics.totalExpenses,
-      signed: true,
-      hint: 'Logged active spends',
-    },
-    {
-      label: 'Net Cash Flow',
-      icon: 'wallet-outline' as const,
-      color: metrics.netCashFlow >= 0 ? colors.primary : colors.expense,
-      amount: metrics.netCashFlow,
-      signed: true,
-      hint: metrics.netCashFlow >= 0 ? 'Positive surplus' : 'Over income',
-    },
-    {
-      label: 'Set aside monthly',
-      icon: 'shield-checkmark-outline' as const,
-      color: colors.reserve,
-      amount: metrics.monthlyReserveNeeded,
-      signed: false,
-      hint: 'For annual bills, per month',
-    },
-  ];
+  if (loading) {
+    return (
+      <Screen>
+        <AppHeader title={household?.name ?? 'Khazanix'} subtitle="Loading…" />
+        <Skeleton height={140} label="Loading home summary" />
+        <Skeleton height={96} label="Loading account balances" />
+        <Skeleton height={180} label="Loading spend breakdown" />
+      </Screen>
+    );
+  }
 
   return (
     <Screen>
       <AppHeader
         title={household?.name ?? 'Family Finance'}
         subtitle="Stored on this device"
-        right={
-          <Button
-            label="Quick Add"
-            icon="add"
-            accessibilityLabel="Quick add transaction"
-            onPress={() => setQuickAddOpen(true)}
-          />
-        }
+        right={<SettingsAvatarButton onPress={onOpenSettings} />}
       />
       <ScopeToggle />
       {hasSampleData ? (
@@ -100,112 +141,300 @@ export function DashboardScreen() {
         </View>
       ) : null}
 
-      <View style={styles.kpiGrid}>
-        {kpis.map((kpi) => (
-          <Card key={kpi.label} style={styles.kpiCard}>
-            <View style={styles.kpiHeader}>
-              <Text style={styles.kpiLabel}>{kpi.label}</Text>
-              <Ionicons name={kpi.icon} size={18} color={kpi.color} />
-            </View>
-            <MoneyText
-              amount={kpi.amount}
-              currencySymbol={currencySymbol}
-              signed={kpi.signed}
-              style={{ ...typography.heading, color: kpi.color }}
-            />
-            <Text style={styles.kpiHint}>{kpi.hint}</Text>
-          </Card>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.periodRow}
+      >
+        {PERIODS.map((period) => (
+          <Chip
+            key={period.key}
+            label={period.label}
+            selected={periodKey === period.key}
+            accessibilityLabel={`Show ${period.label.toLowerCase()}`}
+            onPress={() => setPeriodKey(period.key)}
+          />
         ))}
-      </View>
+      </ScrollView>
+      {periodKey === 'custom' ? (
+        <Card style={styles.customCard}>
+          <DateField
+            label="From"
+            value={customStart}
+            onChangeText={(value) => {
+              setCustomStart(value);
+              setCustomTouched(true);
+            }}
+            showError={customTouched}
+          />
+          <DateField
+            label="To"
+            value={customEnd}
+            onChangeText={(value) => {
+              setCustomEnd(value);
+              setCustomTouched(true);
+            }}
+            showError={customTouched}
+          />
+          {!customValid ? (
+            <Text style={styles.customHint}>
+              Enter real dates to apply the custom period. Showing this month meanwhile.
+            </Text>
+          ) : null}
+        </Card>
+      ) : null}
+
+      <Card style={styles.heroCard}>
+        <Text style={styles.heroLabel}>Net {periodNoun} · {range.label}</Text>
+        <MoneyText
+          amount={metrics.netCashFlow}
+          currencySymbol={currencySymbol}
+          signed
+          style={{ ...typography.display, color: metrics.netCashFlow >= 0 ? colors.text : colors.expense }}
+        />
+        <View style={styles.heroRow}>
+          <View style={styles.heroStat}>
+            <Text style={styles.heroStatLabel}>Income</Text>
+            <MoneyText amount={metrics.totalIncome} currencySymbol={currencySymbol} signed />
+          </View>
+          <View style={styles.heroStat}>
+            <Text style={styles.heroStatLabel}>Spent</Text>
+            <MoneyText amount={-metrics.totalExpenses} currencySymbol={currencySymbol} signed />
+          </View>
+          <View style={styles.heroStat}>
+            <Text style={styles.heroStatLabel}>Set aside</Text>
+            <Text style={styles.reserveValue}>{fmt(metrics.monthlyReserveNeeded)}/mo</Text>
+          </View>
+        </View>
+        <Text style={styles.heroHint}>Set aside each month for annual bills and renewals.</Text>
+        {insight.topCategory ? (
+          <Text style={styles.insight}>
+            {insight.topCategory.name} is {insight.topCategory.percentage.toFixed(0)}% of spend{' '}
+            {periodNoun}
+            {insight.topTrip
+              ? ` — ${insight.topTrip.tag} ${fmt(insight.topTrip.amount)}`
+              : ''}
+            .
+          </Text>
+        ) : (
+          <Text style={styles.insight}>No spend logged {periodNoun} yet.</Text>
+        )}
+      </Card>
+
+      <SectionHeader title="Accounts" subtitle="Balances from your full ledger" />
+      {balances.length === 0 ? (
+        <EmptyState
+          title="No accounts yet"
+          description="Add your bank, card, UPI or cash accounts from Settings."
+          icon="wallet-outline"
+          ctaLabel="Open Settings"
+          onCtaPress={onOpenSettings}
+        />
+      ) : (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.accountRow}
+        >
+          {balances.map(({ account, balance, isCreditCard, amountOwed }) => (
+            <Card key={account.id} style={styles.accountCard}>
+              <Text style={styles.accountName} numberOfLines={1}>
+                {account.name}
+              </Text>
+              {isCreditCard ? (
+                <>
+                  <MoneyText
+                    amount={amountOwed}
+                    currencySymbol={currencySymbol}
+                    tone={amountOwed > 0 ? 'expense' : 'default'}
+                    style={typography.heading}
+                  />
+                  <Text style={styles.accountMeta}>
+                    {amountOwed > 0 ? 'Amount owed on card' : 'Nothing owed on card'}
+                  </Text>
+                </>
+              ) : (
+                <>
+                  <MoneyText
+                    amount={balance}
+                    currencySymbol={currencySymbol}
+                    tone={balance < 0 ? 'expense' : 'default'}
+                    style={typography.heading}
+                  />
+                  <Text style={styles.accountMeta}>Balance</Text>
+                </>
+              )}
+            </Card>
+          ))}
+        </ScrollView>
+      )}
 
       <SectionHeader
-        title="Category Breakdown"
-        subtitle="Grouped by parent category for the selected view"
+        title="Where it went"
+        subtitle={`Spend by category · ${range.label}. Tap a category to see it in Ledger.`}
       />
       <Card>
-        {metrics.categoryBreakdown.length === 0 ? (
+        {topCategories.length === 0 ? (
           <EmptyState
-            title="No expenses yet"
-            description="Log your first expense or income entry."
+            title="No expenses in this period"
+            description="Log a spend with the + button and it will show up here."
             icon="receipt-outline"
-            ctaLabel="Quick Add"
-            onCtaPress={() => setQuickAddOpen(true)}
+            ctaLabel="Add entry"
+            onCtaPress={onQuickAdd}
           />
         ) : (
-          <View style={styles.breakdownList}>
-            {metrics.categoryBreakdown.map((item) => (
-              <View key={item.categoryId} style={styles.breakdownItem}>
-                <View style={styles.breakdownHeader}>
-                  <View style={styles.breakdownTitleRow}>
-                    <View style={[styles.dot, { backgroundColor: item.color }]} />
-                    <Text style={styles.breakdownName}>{item.categoryName}</Text>
+          <View style={styles.breakdownWrap}>
+            <DonutChart
+              slices={topCategories.map((item) => ({
+                label: item.categoryName,
+                amount: item.amount,
+                color: item.color,
+              }))}
+              centreLabel={`Spent ${periodNoun}`}
+              centreAmount={metrics.totalExpenses}
+              currencySymbol={currencySymbol}
+            />
+            <View style={styles.breakdownList}>
+              {topCategories.map((item) => (
+                <Pressable
+                  key={item.categoryId}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${item.categoryName}, ${fmt(item.amount)}, ${item.percentage.toFixed(0)} percent of spend. Open in Ledger.`}
+                  onPress={() => onOpenLedgerCategory(item.categoryId, item.categoryName)}
+                  style={({ pressed }) => [styles.breakdownItem, pressed && styles.pressed]}
+                >
+                  <View style={styles.breakdownHeader}>
+                    <View style={styles.breakdownTitleRow}>
+                      <View style={[styles.dot, { backgroundColor: item.color }]} />
+                      <Text style={styles.breakdownName}>{item.categoryName}</Text>
+                    </View>
+                    <Text style={styles.breakdownAmount}>
+                      {fmt(item.amount)}{' '}
+                      <Text style={styles.breakdownPct}>({item.percentage.toFixed(0)}%)</Text>
+                    </Text>
+                    <RowChevron />
                   </View>
-                  <Text style={styles.breakdownAmount}>
-                    {fmt(item.amount)}{' '}
-                    <Text style={styles.breakdownPct}>({item.percentage.toFixed(0)}%)</Text>
-                  </Text>
-                </View>
-                <ProgressBar
-                  fraction={item.percentage / 100}
-                  color={item.color}
-                  accessibilityLabel={`${item.categoryName} is ${item.percentage.toFixed(0)} percent of spend`}
-                />
-              </View>
-            ))}
+                  <ProgressBar
+                    fraction={item.percentage / 100}
+                    color={item.color}
+                    accessibilityLabel={`${item.categoryName} is ${item.percentage.toFixed(0)} percent of spend`}
+                  />
+                </Pressable>
+              ))}
+            </View>
           </View>
         )}
       </Card>
 
+      <SectionHeader title="Cash flow" subtitle="Income vs spent, month by month" />
+      <Card>
+        <CashFlowBars series={cashFlow} currencySymbol={currencySymbol} />
+      </Card>
+
       <SectionHeader
-        title="Upcoming Renewals (Next 60 Days)"
+        title="Due next"
         subtitle={
-          metrics.upcomingRenewals60d.length > 0
-            ? `${metrics.upcomingRenewals60d.length} item(s) · Total ${fmt(metrics.upcomingRenewalsTotal60d)}`
-            : 'Nothing due soon'
+          dueNext.length > 0
+            ? `${dueNext.length} renewal${dueNext.length === 1 ? '' : 's'} due in the next 60 days`
+            : 'Nothing due in the next 60 days'
         }
       />
-      {metrics.upcomingRenewals60d.length === 0 ? (
+      {dueNext.length === 0 ? (
         <EmptyState
           title="Clear horizon"
-          description="No recurring insurance, vehicle, or subscription renewals due in the next 60 days."
+          description="No insurance, vehicle, or subscription renewals due soon."
           icon="calendar-outline"
         />
       ) : (
-        <View style={styles.renewalsList}>
-          {metrics.upcomingRenewals60d.map((renewal) => {
+        <View style={styles.listGap}>
+          {dueNext.map((renewal) => {
             const days = daysUntilDate(renewal.next_due_date);
-            const urgent = days <= 30;
             const badgeLabel =
               days < 0 ? `${Math.abs(days)}d overdue` : days === 0 ? 'Due today' : `In ${days}d`;
             return (
-              <Card key={renewal.id} style={styles.renewalRow}>
-                <View style={styles.renewalLeft}>
-                  <Text style={styles.renewalTitle}>{renewal.title}</Text>
-                  <Text style={styles.renewalMeta}>
-                    Due {formatShortDate(renewal.next_due_date)} · Set aside{' '}
-                    {fmt(monthlyReserveForRenewal(renewal))}/mo
-                  </Text>
-                </View>
-                <View style={styles.renewalRight}>
-                  <MoneyText amount={renewal.amount} currencySymbol={currencySymbol} />
-                  <Badge
-                    label={badgeLabel}
-                    color={urgent ? colors.warning : colors.primary}
-                    backgroundColor={urgent ? colors.warningSoft : colors.primarySoft}
-                  />
-                </View>
-              </Card>
+              <Pressable
+                key={renewal.id}
+                accessibilityRole="button"
+                accessibilityLabel={`${renewal.title}, ${fmt(renewal.amount)}, due ${formatShortDate(renewal.next_due_date)}. Open details.`}
+                onPress={() => setSelectedRenewal(renewal)}
+                style={({ pressed }) => pressed && styles.pressed}
+              >
+                <Card style={styles.renewalRow}>
+                  <View style={styles.flex}>
+                    <Text style={styles.rowTitle}>{renewal.title}</Text>
+                    <Text style={styles.rowMeta}>
+                      Due {formatShortDate(renewal.next_due_date)} · Set aside{' '}
+                      {fmt(monthlyReserveForRenewal(renewal))}/mo
+                    </Text>
+                  </View>
+                  <View style={styles.rowRight}>
+                    <MoneyText amount={renewal.amount} currencySymbol={currencySymbol} />
+                    <Badge
+                      label={badgeLabel}
+                      color={days < 0 ? colors.danger : days <= 30 ? colors.warning : colors.primary}
+                      backgroundColor={
+                        days < 0
+                          ? colors.expenseSoft
+                          : days <= 30
+                            ? colors.warningSoft
+                            : colors.primarySoft
+                      }
+                    />
+                  </View>
+                  <RowChevron />
+                </Card>
+              </Pressable>
             );
           })}
         </View>
       )}
-      <QuickAddModal visible={quickAddOpen} onClose={() => setQuickAddOpen(false)} />
+
+      <SectionHeader title="Recent activity" subtitle="Latest entries in this view" />
+      {recent.length === 0 ? (
+        <EmptyState
+          title="Nothing logged yet"
+          description="Your latest income and spends will appear here."
+          icon="list-outline"
+          ctaLabel="Add entry"
+          onCtaPress={onQuickAdd}
+        />
+      ) : (
+        <Card style={styles.recentCard}>
+          {recent.map((tx) => (
+            <ListRow
+              key={tx.id}
+              title={tx.title}
+              subtitle={`${getCategoryDisplayName(tx.category_id, categoryMap)} · ${formatShortDate(tx.occurred_at)}`}
+              leading={
+                <Avatar name={getMemberLabel(tx.created_by)} memberKey={tx.created_by} size={32} />
+              }
+              trailing={
+                <View style={styles.recentTrailing}>
+                  <MoneyText
+                    amount={tx.type === 'income' ? tx.amount : -tx.amount}
+                    currencySymbol={currencySymbol}
+                    signed
+                  />
+                  <RowChevron />
+                </View>
+              }
+              accessibilityLabel={`${tx.title}, ${tx.type} ${fmt(tx.amount)}. Open details.`}
+              onPress={() => setSelectedTx(tx)}
+            />
+          ))}
+        </Card>
+      )}
+
+      <RenewalDetailSheet renewal={selectedRenewal} onClose={() => setSelectedRenewal(null)} />
+      <TransactionDetailSheet transaction={selectedTx} onClose={() => setSelectedTx(null)} />
     </Screen>
   );
 }
 
 const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
+    flex: { flex: 1 },
+    pressed: { opacity: 0.7 },
     sampleBanner: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -218,17 +447,32 @@ const createStyles = (colors: ThemeColors) =>
       paddingVertical: spacing.sm,
     },
     sampleBannerText: { ...typography.caption, color: colors.warning, fontWeight: '600', flex: 1 },
-    kpiGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
-    kpiCard: { width: '47.5%', flexGrow: 1, padding: spacing.md, gap: 6 },
-    kpiHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-    kpiLabel: { ...typography.caption, color: colors.textSecondary, fontWeight: '600' },
-    kpiHint: { ...typography.caption, color: colors.textMuted },
-    breakdownList: { gap: spacing.md },
-    breakdownItem: { gap: 6 },
+    periodRow: { gap: spacing.sm, paddingVertical: spacing.xs },
+    customCard: { gap: spacing.md },
+    customHint: { ...typography.caption, color: colors.warning, fontWeight: '600' },
+    heroCard: { gap: spacing.sm },
+    heroLabel: { ...typography.label, color: colors.textSecondary },
+    heroRow: { flexDirection: 'row', gap: spacing.lg, flexWrap: 'wrap', marginTop: spacing.xs },
+    heroStat: { gap: 2, minWidth: 92 },
+    heroStatLabel: { ...typography.caption, color: colors.textMuted, fontWeight: '600' },
+    reserveValue: {
+      ...typography.bodyStrong,
+      color: colors.reserve,
+      fontVariant: ['tabular-nums'],
+    },
+    heroHint: { ...typography.caption, color: colors.textMuted },
+    insight: { ...typography.body, color: colors.textSecondary },
+    accountRow: { gap: spacing.md, paddingVertical: spacing.xs },
+    accountCard: { width: 168, gap: 4, padding: spacing.md },
+    accountName: { ...typography.label, color: colors.textSecondary },
+    accountMeta: { ...typography.caption, color: colors.textMuted },
+    breakdownWrap: { gap: spacing.lg },
+    breakdownList: { gap: spacing.sm },
+    breakdownItem: { gap: 6, minHeight: 44, justifyContent: 'center' },
     breakdownHeader: {
       flexDirection: 'row',
-      justifyContent: 'space-between',
       alignItems: 'center',
+      justifyContent: 'space-between',
       gap: spacing.sm,
     },
     breakdownTitleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1 },
@@ -240,16 +484,17 @@ const createStyles = (colors: ThemeColors) =>
       fontVariant: ['tabular-nums'],
     },
     breakdownPct: { color: colors.textMuted, fontWeight: '500' },
-    renewalsList: { gap: spacing.sm },
+    listGap: { gap: spacing.sm },
     renewalRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      justifyContent: 'space-between',
       gap: spacing.md,
       padding: spacing.md,
+      minHeight: 44,
     },
-    renewalLeft: { flex: 1, gap: 3 },
-    renewalTitle: { ...typography.bodyStrong, color: colors.text },
-    renewalMeta: { ...typography.caption, color: colors.textMuted },
-    renewalRight: { alignItems: 'flex-end', gap: 4 },
+    rowTitle: { ...typography.bodyStrong, color: colors.text },
+    rowMeta: { ...typography.caption, color: colors.textMuted, marginTop: 2 },
+    rowRight: { alignItems: 'flex-end', gap: 4 },
+    recentCard: { paddingVertical: spacing.xs },
+    recentTrailing: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   });
