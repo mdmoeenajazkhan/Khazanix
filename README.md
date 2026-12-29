@@ -9,7 +9,7 @@ Local-first household finance for Indian families (INR/`en-IN`, Combined + per-m
 
 **Live web demo:** https://khazanix.mmak-oss.workers.dev (public URL, `localStorage` only, not synced with phones)
 
-- **Privacy first:** All Phase 1 data stays on your device inside SQLite (`khazanix.db`).
+- **Privacy first:** All data stays on your device inside SQLite (`khazanix.db`) — no account, no SMS access, no ads, no loan offers. See [What Khazanix never collects](docs/WHAT_WE_NEVER_COLLECT.md).
 - **Family ready:** Add household members with roles (owner/admin/member/viewer) and switch instantly between **Combined Household** and each member's view. Members share this device until family sync/invites land.
 - **Sync ready:** Every row uses client-generated UUIDs, `household_id`, `created_by`, `updated_at`, `is_deleted`, and `visibility` (`shared` / `private`) for a clean Phase 2/3 migration to Supabase + RLS.
 
@@ -105,8 +105,8 @@ In **Settings → Backup & Export**:
   Auth sign-in for household members, delta sync (`updated_at > last_synced_at`), offline mutation queue, private vs. shared Row-Level Security policies (`supabase/migrations/001_init.sql`), and encrypted Supabase Storage for vault PDFs/photos.
 - **Members (M1 local model shipped in Unreleased) & invites (planned):**
   The household is no longer fixed at two people: Settings → Members adds/renames/re-roles/removes local members with owner/admin/member/viewer roles (exactly one owner; viewers are read-only on this device), scopes are Combined + each member by name, and private entries stay hidden outside their creator's view. Members still share this one device — inviting family to join from their own phone needs accounts + sync and is planned in [`docs/INVITES_PLAN.md`](docs/INVITES_PLAN.md): M1 N-member local model (done) → M2 Supabase auth/sync → M3 invites → M4 hardening.
-- **Phase 3 — Insights & Automation:**
-  Recurring reminders / local notifications, bank SMS/CSV statement parser (on-device), tax-saving 80C/80D/trip summary reports, budget envelopes, and end-to-end encrypted backup archives.
+- **Competitive roadmap — Now/Next/Later (Epic [#16](https://github.com/mdmoeenajazkhan/khazanix/issues/16), planned):**
+  Now: capture assist without SMS permission + statement/import migration (#17), budgets with pace + monthly household review (#18), renewal reminders + reserve health (#19), search/tags/splits/recurring (#20), encrypted backup (#21). Next: goals + manual net-worth snapshot (#22), two-phone sync preserving private hiding (#23). Later, only on evidence: optional Account-Aggregator import via a partner, paid sync/backup hosting (local core + export always free), widgets, Hindi UI. Analysis and non-goals (no SMS permission, ads, or loan/MF distribution): [`docs/COMPETITIVE_ANALYSIS.md`](docs/COMPETITIVE_ANALYSIS.md).
 
 ---
 
@@ -114,6 +114,8 @@ In **Settings → Backup & Export**:
 - [AGENTS.md](AGENTS.md) — Engineering conventions & agent guardrails
 - [docs/DESIGN.md](docs/DESIGN.md) — UI/UX review, target design system, screen specs & phased UI plan (UI-1 → UI-4)
 - [docs/PRD.md](docs/PRD.md) — Product requirements & acceptance criteria
+- [docs/COMPETITIVE_ANALYSIS.md](docs/COMPETITIVE_ANALYSIS.md) — 12-competitor Product Owner analysis, Now/Next/Later roadmap (Epic #16)
+- [docs/WHAT_WE_NEVER_COLLECT.md](docs/WHAT_WE_NEVER_COLLECT.md) — Plain-language privacy promise (no account/SMS/ads/loan offers)
 - [docs/INVITES_PLAN.md](docs/INVITES_PLAN.md) — Invite-members audit & phased plan (M1 local members done; M2 auth/sync + M3 invites planned)
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Local-first SQLite + sync design
 - [docs/SCHEMA.md](docs/SCHEMA.md) — Logical schema across SQLite & Postgres
