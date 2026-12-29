@@ -23,6 +23,7 @@ Couples and families in India juggle salaries, UPI/card spends, weekend trips, v
 - **Settings & Sync Prep:** Edit household/member display names, change currency, biometric lock toggle (`expo-local-authentication`), and env-only Supabase readiness readout.
 
 ### Phase 2 — Family Cloud Sync
+- **Members & invites (planned):** "As a Primary user I should be able to add or invite members via invite." Audit, options, and phased plan (M1 N-member local model → M2 auth/sync → M3 invites → M4 hardening; owner decisions D-1–D-7 open) in [INVITES_PLAN.md](INVITES_PLAN.md). Not implemented: today the household is fixed two-member (`me`/`spouse`), single-device, no accounts.
 - Supabase Auth (email magic link / OTP) for `me` and `spouse`.
 - Delta sync (`updated_at > last_synced_at`) with offline write queue and Last-Write-Wins (LWW) conflict resolution.
 - Row-Level Security enforcing `shared` vs `private` visibility across household members.

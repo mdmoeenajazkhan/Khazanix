@@ -60,4 +60,4 @@ npm run build:web         # Same export; Cloudflare Workers Builds build command
 - [`qa-verify`](.agent/skills/qa-verify/SKILL.md) — Pre-commit checks: typecheck, lint, tests, `expo-doctor`, cross-platform audit, and secret leak scan.
 
 ## Further Reading
-- [README.md](README.md) · [docs/DESIGN.md](docs/DESIGN.md) · [docs/PRD.md](docs/PRD.md) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/SCHEMA.md](docs/SCHEMA.md) · [docs/SECURITY_AND_PRIVACY.md](docs/SECURITY_AND_PRIVACY.md) · [ADR-001](docs/DECISIONS/ADR-001-local-first-expo-sqlite.md) · [llms.txt](llms.txt)
+- [README.md](README.md) · [docs/DESIGN.md](docs/DESIGN.md) · [docs/PRD.md](docs/PRD.md) · [docs/INVITES_PLAN.md](docs/INVITES_PLAN.md) (invite-members plan M1–M4, planned — not implemented; current model is fixed two-member local) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/SCHEMA.md](docs/SCHEMA.md) · [docs/SECURITY_AND_PRIVACY.md](docs/SECURITY_AND_PRIVACY.md) · [ADR-001](docs/DECISIONS/ADR-001-local-first-expo-sqlite.md) · [llms.txt](llms.txt)

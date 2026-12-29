@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Invite-members plan (`docs/INVITES_PLAN.md`):** audit of the fixed two-member (`me`/`spouse`) local model, options (local members only / full Phase 2 first / invite-ready local first — recommended), and phased plan M1 (N-member local model, no backend) → M2 (Supabase auth + sync) → M3 (invites: hashed single-use expiring tokens, roles, removal/leave) → M4 (hardening), with acceptance criteria, security notes, risks, and open owner decisions D-1–D-7. Documentation only; invites are **not implemented** and no app behaviour changed. Linked from README, AGENTS.md, `llms.txt`, and PRD Phase 2.
+
 ## [0.2.0] - 2026-12-30
 
 ### Added

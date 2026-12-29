@@ -10,6 +10,7 @@
 ## Architecture & Product Docs
 - [docs/DESIGN.md](docs/DESIGN.md): Senior UI/UX review findings (P0–P2), target design system (warm-ledger theme, components, plain language), screen-by-screen target experience, and phased UI plan UI-1 → UI-4 (UI plan complete: UI-1 design system + UI-2 navigation/Home + UI-3 capture/Ledger + UI-4 Renewals/Vault/Settings/onboarding implemented; D1–D5 decided, D4 = opt-in sample data).
 - [docs/PRD.md](docs/PRD.md): Personas, MVP vs Phase 2/3 scope, and acceptance criteria.
+- [docs/INVITES_PLAN.md](docs/INVITES_PLAN.md): Invite-members audit + phased plan (M1 N-member local → M2 Supabase auth/sync → M3 invites → M4 hardening; decisions D-1–D-7 open). Planned only — not implemented; current app is fixed two-member, single-device, no accounts.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): Local-first `expo-sqlite` design, sync metadata, LWW conflict resolution, and Supabase migration path.
 - [docs/SCHEMA.md](docs/SCHEMA.md): Logical schema for all 7 domain tables and PostgreSQL parity notes.
 - [docs/SECURITY_AND_PRIVACY.md](docs/SECURITY_AND_PRIVACY.md): Threat model, `expo-local-authentication`, `.env` hygiene, and encrypted backup/receipt guidance.
