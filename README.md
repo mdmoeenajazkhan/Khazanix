@@ -21,8 +21,13 @@ npm run typecheck     # TypeScript strict verification
 npm run lint          # ESLint (eslint-config-expo)
 npm run test          # Unit tests (sinking-fund math, LWW sync, CSV/backup)
 npm run doctor        # Check Expo SDK & dependency health
-npm run export:web    # Optional static Web / PWA export
+npm run export:web    # Optional static Web / PWA export (alias: npm run build:web)
 ```
+
+### Continuous integration & web deploy
+
+- **CI (GitHub Actions):** typecheck, lint, unit tests, expo-doctor, and the web export build run on pushes to `main` and pull requests; CodeQL (JavaScript/TypeScript) runs on push/PR and weekly; Dependabot (`.github/dependabot.yml`) opens grouped weekly minor/patch updates for npm and GitHub Actions. Workflow files live in `.github/workflows/` — if they are not on `main` yet, CI is not active; do not rely on a badge until the first green run appears in the Actions tab.
+- **Web/PWA on Cloudflare Workers:** `wrangler.jsonc` serves the static Expo web export (`dist/`, single-page-application fallback) as Workers assets for the `khazanix` worker. Cloudflare Workers Builds settings: build command `npm run build:web`, deploy command `npx wrangler deploy`, root directory `/`, production branch `main`. The web build stores data in the browser's `localStorage` only — it is a preview/PWA store, not synced with the phone app, and anyone with the URL can open it, so treat a public URL accordingly.
 
 ---
 

@@ -12,7 +12,13 @@ npm run lint              # ESLint check (eslint .)
 npm run test              # Unit tests via tsx --test tests/*.test.ts
 npm run doctor            # Expo SDK / config compatibility check
 npm run export:web        # Verify optional Expo Web / PWA static bundle
+npm run build:web         # Same export; Cloudflare Workers Builds build command
 ```
+
+## CI & Web Deploy
+- `.github/dependabot.yml` — grouped weekly Dependabot (npm + github-actions, minor/patch grouped).
+- `wrangler.jsonc` — Cloudflare Workers static-assets config for the `khazanix` web/PWA deploy (`dist/`, SPA fallback). Never add account ids or secrets to it; Workers Builds auth comes from the dashboard. Dashboard: build `npm run build:web`, deploy `npx wrangler deploy`, root `/`, production branch `main`.
+- GitHub Actions workflows (`.github/workflows/ci.yml`, `codeql.yml`) are owner-added; only claim CI/CodeQL active once they exist on `main` with green runs.
 
 ## Folder Map
 - `App.tsx` — Root shell: `SafeAreaProvider`, `AppDataProvider`, onboarding gate (UI-4/D4; existing installs marked onboarded in `initialize()`), biometric lock gate, centre-+ tab navigator (Home/Ledger/+/Renewals/Vault; Settings behind header avatar, UI-2/D3).

@@ -1,0 +1,14 @@
+{
+  // Khazanix web/PWA — static Expo web export served as Workers assets.
+  // Build: `npm run build:web` (expo export --platform web -> dist/).
+  // Deploy: `npx wrangler deploy`. No account_id/secrets in repo —
+  // Cloudflare Workers Builds supplies auth from the dashboard connection.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "khazanix",
+  "compatibility_date": "2025-01-01",
+  "workers_dev": true,
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application"
+  }
+}
