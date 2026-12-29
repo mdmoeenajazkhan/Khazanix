@@ -46,7 +46,7 @@ export function RenewalDetailSheet({
   renewal: RecurringRenewal | null;
   onClose: () => void;
 }) {
-  const { accounts, categories, prefs, currencySymbol, currencyCode, markRenewalPaid, getMemberLabel } =
+  const { accounts, categories, prefs, currencySymbol, currencyCode, markRenewalPaid, canWriteActive, getMemberLabel, getMemberColor } =
     useAppData();
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
@@ -70,7 +70,7 @@ export function RenewalDetailSheet({
         paidDate: todayIsoDate(),
         createTransaction: createTx,
         accountId: effectiveAccountId || undefined,
-        createdBy: prefs.active_member_key,
+        createdBy: prefs.active_member_id,
       });
       onClose();
       showToast({
@@ -138,7 +138,7 @@ export function RenewalDetailSheet({
             leading={
               <Avatar
                 name={getMemberLabel(renewal.created_by)}
-                memberKey={renewal.created_by}
+                color={getMemberColor(renewal.created_by)}
                 size={32}
               />
             }
@@ -175,12 +175,14 @@ export function RenewalDetailSheet({
             variant="secondary"
             icon="create-outline"
             accessibilityLabel={`Edit ${renewal.title}`}
+            disabled={!canWriteActive}
             onPress={() => setEditing(true)}
           />
           <Button
             label={busy ? 'Saving…' : 'Mark as Paid'}
             icon="checkmark-circle-outline"
             accessibilityLabel={`Mark ${renewal.title} as paid`}
+            disabled={!canWriteActive}
             onPress={() => void handlePaid()}
           />
         </>
@@ -207,7 +209,7 @@ export function TransactionDetailSheet({
   transaction: Transaction | null;
   onClose: () => void;
 }) {
-  const { accounts, categories, currencySymbol, getMemberLabel, deleteTransaction, restoreTransaction } =
+  const { accounts, categories, currencySymbol, canWriteActive, getMemberLabel, getMemberColor, deleteTransaction, restoreTransaction } =
     useAppData();
   const { showToast } = useToast();
   const styles = useThemedStyles(createStyles);
@@ -251,7 +253,7 @@ export function TransactionDetailSheet({
             leading={
               <Avatar
                 name={getMemberLabel(transaction.created_by)}
-                memberKey={transaction.created_by}
+                color={getMemberColor(transaction.created_by)}
                 size={32}
               />
             }
@@ -263,6 +265,7 @@ export function TransactionDetailSheet({
                 label="Edit"
                 icon="create-outline"
                 accessibilityLabel={`Edit ${transaction.title}`}
+                disabled={!canWriteActive}
                 onPress={() => setEditing(true)}
               />
             </View>
@@ -272,6 +275,7 @@ export function TransactionDetailSheet({
                 variant="danger"
                 icon="trash-outline"
                 accessibilityLabel={`Delete ${transaction.title}`}
+                disabled={!canWriteActive}
                 onPress={() => {
                   const id = transaction.id;
                   onClose();

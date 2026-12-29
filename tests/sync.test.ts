@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { buildBaseCatalog, buildSampleData } from '../src/db/seedData';
+import { BASE_IDS, buildBaseCatalog, buildSampleData } from '../src/db/seedData';
 import type { Transaction } from '../src/types/domain';
 import {
   buildBackupPayload,
@@ -17,7 +17,7 @@ describe('sync and backup utilities', () => {
   const baseTx: Transaction = {
     id: '11111111-1111-4111-8111-111111111111',
     household_id: 'local-household',
-    created_by: 'me',
+    created_by: BASE_IDS.memberOwner,
     updated_at: '2026-12-28T10:00:00.000Z',
     is_deleted: 0,
     visibility: 'shared',
@@ -88,7 +88,7 @@ describe('sync and backup utilities', () => {
     const sample = buildSampleData(new Date('2026-12-28T00:00:00'));
     const payload = buildBackupPayload({ ...base, ...sample });
     const validated = validateBackupPayload(JSON.parse(JSON.stringify(payload)));
-    assert.equal(validated.schema_version, 1);
+    assert.equal(validated.schema_version, 2);
     assert.equal(validated.tables.transactions.length, sample.transactions.length);
 
     assert.throws(() => validateBackupPayload({ schema_version: 1, tables: {} }));

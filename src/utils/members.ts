@@ -1,0 +1,288 @@
+import {
+  DEFAULT_OWNER_MEMBER_ID,
+  DEFAULT_SECOND_MEMBER_ID,
+  type DatabaseSnapshot,
+  type DevicePreferences,
+  type HouseholdMember,
+  type MemberId,
+  type MemberRole,
+} from '../types/domain';
+
+/**
+ * M1 N-member local model: pure member/role rules + legacy migration.
+ *
+ * Decisions (Md, 2026-12-30): D-2 roles owner/admin/member/viewer with
+ * exactly one owner; D-4 the former fixed 'spouse' is a normal member;
+ * D-7 Combined scope hides everyone's private entries.
+ *
+ * Local roles are gating on a shared device, NOT security — anyone who can
+ * unlock the app can switch the active member. Real enforcement arrives
+ * with accounts + RLS (M2/M3, docs/INVITES_PLAN.md).
+ */
+
+/** Avatar palette; every colour carries white initials at AA contrast. */
+export const MEMBER_COLORS = [
+  '#96600F', // gold (owner default)
+  '#0F766E', // teal
+  '#7C3AED', // violet
+  '#B42318', // red
+  '#1D4ED8', // blue
+  '#A16207', // ochre
+  '#BE185D', // pink
+  '#166534', // green
+] as const;
+
+export const MEMBER_ROLES: MemberRole[] = ['owner', 'admin', 'member', 'viewer'];
+/** Roles that may be assigned when adding/editing (never a second owner). */
+export const ASSIGNABLE_ROLES: Exclude<MemberRole, 'owner'>[] = ['admin', 'member', 'viewer'];
+
+export function roleLabel(role: MemberRole): string {
+  switch (role) {
+    case 'owner':
+      return 'Owner';
+    case 'admin':
+      return 'Admin';
+    case 'member':
+      return 'Member';
+    case 'viewer':
+      return 'Viewer';
+  }
+}
+
+/** Viewers are read-only; owner/admin/member may add and edit entries. */
+export function canWrite(role: MemberRole | undefined): boolean {
+  return role === 'owner' || role === 'admin' || role === 'member';
+}
+
+/** Only owner/admin manage members (add, rename, role, remove). */
+export function canManageMembers(role: MemberRole | undefined): boolean {
+  return role === 'owner' || role === 'admin';
+}
+
+/** Deterministic palette colour for a member id (stable across devices). */
+export function memberColorForId(id: MemberId): string {
+  let hash = 0;
+  for (let i = 0; i < id.length; i += 1) {
+    hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
+  }
+  return MEMBER_COLORS[hash % MEMBER_COLORS.length];
+}
+
+/** Next palette colour not already used by an active member, if any. */
+export function nextMemberColor(members: HouseholdMember[]): string {
+  const used = new Set(members.filter((m) => m.is_deleted === 0).map((m) => m.color));
+  return MEMBER_COLORS.find((c) => !used.has(c)) ?? memberColorForId(String(members.length));
+}
+
+export function activeMembers(members: HouseholdMember[]): HouseholdMember[] {
+  return members.filter((m) => m.is_deleted === 0 && m.status === 'active');
+}
+
+export function findOwner(members: HouseholdMember[]): HouseholdMember | undefined {
+  return activeMembers(members).find((m) => m.role === 'owner');
+}
+
+/**
+ * Exactly-one-owner invariant over active members. Returns an error string
+ * or null. Checked after every member mutation and backup import merge.
+ */
+export function ownerInvariantError(members: HouseholdMember[]): string | null {
+  const owners = activeMembers(members).filter((m) => m.role === 'owner');
+  if (owners.length === 0) return 'The household must have an owner.';
+  if (owners.length > 1) return 'The household can have only one owner.';
+  return null;
+}
+
+export function addMemberError(
+  members: HouseholdMember[],
+  actorId: MemberId,
+  name: string,
+  role: MemberRole
+): string | null {
+  const actor = activeMembers(members).find((m) => m.id === actorId);
+  if (!actor || !canManageMembers(actor.role)) {
+    return 'Only the owner or an admin can add members.';
+  }
+  if (!name.trim()) return 'Enter a name for the new member.';
+  if (role === 'owner') return 'The household already has an owner.';
+  return null;
+}
+
+export function updateMemberError(
+  members: HouseholdMember[],
+  actorId: MemberId,
+  memberId: MemberId,
+  patch: { display_name?: string; role?: MemberRole }
+): string | null {
+  const actor = activeMembers(members).find((m) => m.id === actorId);
+  if (!actor || !canManageMembers(actor.role)) {
+    return 'Only the owner or an admin can change members.';
+  }
+  const target = activeMembers(members).find((m) => m.id === memberId);
+  if (!target) return 'Member not found.';
+  if (patch.display_name !== undefined && !patch.display_name.trim()) {
+    return 'Enter a name.';
+  }
+  if (patch.role !== undefined) {
+    if (target.role === 'owner' && patch.role !== 'owner') {
+      return "The owner's role cannot be changed.";
+    }
+    if (target.role !== 'owner' && patch.role === 'owner') {
+      return 'The household already has an owner.';
+    }
+  }
+  return null;
+}
+
+export function removeMemberError(
+  members: HouseholdMember[],
+  actorId: MemberId,
+  memberId: MemberId
+): string | null {
+  const actor = activeMembers(members).find((m) => m.id === actorId);
+  if (!actor || !canManageMembers(actor.role)) {
+    return 'Only the owner or an admin can remove members.';
+  }
+  const target = activeMembers(members).find((m) => m.id === memberId);
+  if (!target) return 'Member not found.';
+  if (target.role === 'owner') return 'The owner cannot be removed.';
+  if (activeMembers(members).length <= 1) return 'The last member cannot be removed.';
+  return null;
+}
+
+/** Repository write guard: the author must be an active, non-viewer member. */
+export function authorWriteError(members: HouseholdMember[], authorId: MemberId): string | null {
+  const author = activeMembers(members).find((m) => m.id === authorId);
+  if (!author) return 'Choose a household member for this entry.';
+  if (!canWrite(author.role)) {
+    return `${author.display_name} is a viewer and cannot add or edit entries.`;
+  }
+  return null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Legacy (v1 / pre-M1) migration: 'me' | 'spouse' -> member UUIDs     */
+/* ------------------------------------------------------------------ */
+
+type LegacyRow = Record<string, unknown> & { created_by?: unknown };
+
+function legacyRole(role: unknown): MemberRole {
+  if (role === 'owner' || role === 'admin' || role === 'member' || role === 'viewer') {
+    return role;
+  }
+  // Legacy 'partner' (and anything unknown) becomes a normal member (D-4).
+  return 'member';
+}
+
+/** Fill M1 member fields on a possibly-legacy member row. Idempotent. */
+export function normalizeMemberRow(row: HouseholdMember): HouseholdMember {
+  const raw = row as unknown as Record<string, unknown>;
+  const { member_key: _legacyKey, ...rest } = raw;
+  const removed = row.is_deleted === 1;
+  return {
+    ...(rest as unknown as HouseholdMember),
+    role: legacyRole(row.role),
+    status: row.status === 'removed' || removed ? 'removed' : 'active',
+    color:
+      typeof row.color === 'string' && row.color ? row.color : memberColorForId(row.id),
+    joined_at:
+      typeof row.joined_at === 'string' && row.joined_at ? row.joined_at : row.updated_at,
+    auth_user_id: typeof row.auth_user_id === 'string' ? row.auth_user_id : null,
+  };
+}
+
+/**
+ * Maps legacy created_by keys to member UUIDs using the member rows
+ * themselves (member_key 'me' -> that row's id), falling back to the
+ * stable seed ids. Returns a mapper; non-legacy values pass through.
+ */
+export function legacyCreatorMapper(
+  members: readonly Record<string, unknown>[]
+): (createdBy: unknown) => string {
+  const byKey = new Map<string, string>();
+  for (const m of members) {
+    if (typeof m.member_key === 'string' && typeof m.id === 'string') {
+      byKey.set(m.member_key, m.id);
+    }
+  }
+  return (createdBy: unknown): string => {
+    if (createdBy === 'me') return byKey.get('me') ?? DEFAULT_OWNER_MEMBER_ID;
+    if (createdBy === 'spouse') return byKey.get('spouse') ?? DEFAULT_SECOND_MEMBER_ID;
+    return typeof createdBy === 'string' && createdBy ? createdBy : DEFAULT_OWNER_MEMBER_ID;
+  };
+}
+
+const SNAPSHOT_TABLES = [
+  'households',
+  'household_members',
+  'accounts',
+  'categories',
+  'transactions',
+  'recurring_renewals',
+  'attachments',
+] as const;
+
+/**
+ * Migrates a pre-M1 snapshot (web localStorage or a v1 backup payload) to
+ * the M1 shape: member UUID attribution everywhere, partner->member,
+ * M1 member fields filled. Idempotent — an M1 snapshot passes through
+ * unchanged in content. `changed` reports whether anything was rewritten.
+ */
+export function migrateLegacySnapshot(input: DatabaseSnapshot): {
+  snapshot: DatabaseSnapshot;
+  changed: boolean;
+} {
+  const raw = input as unknown as Record<string, LegacyRow[]>;
+  const mapCreator = legacyCreatorMapper(raw.household_members ?? []);
+  let changed = false;
+
+  const tables: Record<string, unknown[]> = {};
+  for (const table of SNAPSHOT_TABLES) {
+    const rows = Array.isArray(raw[table]) ? raw[table] : [];
+    tables[table] = rows.map((row) => {
+      const mapped = mapCreator(row.created_by);
+      let next: Record<string, unknown> = row;
+      if (mapped !== row.created_by) {
+        next = { ...next, created_by: mapped };
+        changed = true;
+      }
+      if (table === 'household_members') {
+        const normalized = normalizeMemberRow(next as unknown as HouseholdMember);
+        if (JSON.stringify(normalized) !== JSON.stringify(next)) changed = true;
+        next = normalized as unknown as Record<string, unknown>;
+      }
+      return next;
+    });
+  }
+
+  // Exactly-one-owner repair for legacy/imported data: if no active owner
+  // exists, promote the earliest-joined active member. (Multiple owners are
+  // left for ownerInvariantError to surface rather than silently demoting.)
+  const members = tables.household_members as unknown as HouseholdMember[];
+  const active = activeMembers(members);
+  if (active.length > 0 && !active.some((m) => m.role === 'owner')) {
+    const promote = [...active].sort((a, b) => a.joined_at.localeCompare(b.joined_at))[0];
+    tables.household_members = members.map((m) =>
+      m.id === promote.id ? { ...m, role: 'owner' as MemberRole } : m
+    );
+    changed = true;
+  }
+
+  return { snapshot: tables as unknown as DatabaseSnapshot, changed };
+}
+
+/**
+ * Migrates stored device preferences: legacy active_member_key
+ * ('me'|'spouse') -> active_member_id (UUID). Idempotent.
+ */
+export function migrateLegacyPreferences(
+  stored: Partial<DevicePreferences> & Record<string, unknown>
+): Partial<DevicePreferences> {
+  const { active_member_key: legacyKey, ...rest } = stored;
+  const next: Partial<DevicePreferences> = { ...rest };
+  if (!next.active_member_id) {
+    if (legacyKey === 'spouse') next.active_member_id = DEFAULT_SECOND_MEMBER_ID;
+    else if (legacyKey === 'me') next.active_member_id = DEFAULT_OWNER_MEMBER_ID;
+  }
+  return next;
+}

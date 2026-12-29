@@ -1,14 +1,27 @@
 import {
   DEFAULT_HOUSEHOLD_ID,
+  DEFAULT_OWNER_MEMBER_ID,
   type Account,
   type Attachment,
   type BackupPayload,
   type DatabaseSnapshot,
   type DevicePreferences,
-  type MemberKey,
+  type HouseholdMember,
+  type MemberId,
+  type MemberRole,
   type RecurringRenewal,
   type Transaction,
 } from '../types/domain';
+import {
+  addMemberError,
+  authorWriteError,
+  migrateLegacyPreferences,
+  migrateLegacySnapshot,
+  nextMemberColor,
+  ownerInvariantError,
+  removeMemberError,
+  updateMemberError,
+} from '../utils/members';
 import {
   advanceRenewalDueDate,
   applyAttachmentRestore,
@@ -37,14 +50,19 @@ import type {
   UpdateRenewalInput,
   UpdateTransactionInput,
 } from './repository';
-import { buildBaseCatalog, buildSampleData, mergeBaseCategories } from './seedData';
+import {
+  buildBaseCatalog,
+  buildSampleData,
+  buildSampleSecondMember,
+  mergeBaseCategories,
+} from './seedData';
 
 const SNAPSHOT_STORAGE_KEY = 'khazanix.web.snapshot.v1';
 const PREFS_STORAGE_KEY = 'khazanix.web.prefs.v1';
 
 const DEFAULT_PREFS: DevicePreferences = {
   last_used_account_id: null,
-  active_member_key: 'me',
+  active_member_id: DEFAULT_OWNER_MEMBER_ID,
   biometric_lock_enabled: false,
   has_initialized_seed: false,
   has_completed_onboarding: false,
@@ -85,10 +103,14 @@ export class WebKhazanixRepository implements KhazanixRepository {
     const raw = readStorage(SNAPSHOT_STORAGE_KEY);
     if (raw) {
       try {
-        this.snapshot = JSON.parse(raw) as DatabaseSnapshot;
+        // M1 migration: pre-M1 snapshots carry 'me'/'spouse' attribution
+        // and partner roles; rewrite to member UUIDs (idempotent).
+        const migrated = migrateLegacySnapshot(JSON.parse(raw) as DatabaseSnapshot);
+        this.snapshot = migrated.snapshot;
+        let migrationDirty = migrated.changed;
         // Catalog additions reach existing installs, idempotently (UI-3).
         const merged = mergeBaseCategories(this.snapshot.categories);
-        let dirty = merged !== this.snapshot.categories;
+        let dirty = migrationDirty || merged !== this.snapshot.categories;
         this.snapshot.categories = merged;
         // UI-4 migration: reflag provably-sample seed accounts.
         for (const id of sampleAccountsToReflag(this.snapshot)) {
@@ -126,7 +148,9 @@ export class WebKhazanixRepository implements KhazanixRepository {
     const rawPrefs = readStorage(PREFS_STORAGE_KEY);
     let storedPrefs: Partial<DevicePreferences> | null = null;
     try {
-      storedPrefs = rawPrefs ? (JSON.parse(rawPrefs) as Partial<DevicePreferences>) : null;
+      storedPrefs = rawPrefs
+        ? migrateLegacyPreferences(JSON.parse(rawPrefs) as Record<string, unknown>)
+        : null;
     } catch {
       storedPrefs = null;
     }
@@ -162,7 +186,7 @@ export class WebKhazanixRepository implements KhazanixRepository {
     const raw = readStorage(PREFS_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_PREFS };
     try {
-      const parsed = JSON.parse(raw) as Partial<DevicePreferences>;
+      const parsed = migrateLegacyPreferences(JSON.parse(raw) as Record<string, unknown>);
       return { ...DEFAULT_PREFS, ...parsed, theme_preference: normalizeThemePreference(parsed.theme_preference) };
     } catch {
       return { ...DEFAULT_PREFS };
@@ -190,16 +214,86 @@ export class WebKhazanixRepository implements KhazanixRepository {
     this.persist();
   }
 
-  async updateMemberName(memberKey: MemberKey, displayName: string): Promise<void> {
+  async addMember(input: {
+    name: string;
+    role: Exclude<MemberRole, 'owner'>;
+    actorId: MemberId;
+  }): Promise<HouseholdMember> {
     const snap = this.ensureSnapshot();
-    const member = snap.household_members.find((m) => m.member_key === memberKey);
+    const error = addMemberError(snap.household_members, input.actorId, input.name, input.role);
+    if (error) throw new Error(error);
+    const ts = nowIsoUtc();
+    const member: HouseholdMember = {
+      ...createSyncMetadata({ id: generateId(), created_by: input.actorId, updated_at: ts }),
+      display_name: input.name.trim(),
+      role: input.role,
+      status: 'active',
+      color: nextMemberColor(snap.household_members),
+      joined_at: ts,
+      auth_user_id: null,
+    };
+    snap.household_members.push(member);
+    this.persist();
+    return member;
+  }
+
+  async updateMember(input: {
+    id: MemberId;
+    actorId: MemberId;
+    display_name?: string;
+    role?: MemberRole;
+  }): Promise<HouseholdMember> {
+    const snap = this.ensureSnapshot();
+    const error = updateMemberError(snap.household_members, input.actorId, input.id, input);
+    if (error) throw new Error(error);
+    const member = snap.household_members.find((m) => m.id === input.id);
+    if (!member) throw new Error('Member not found.');
+    if (input.display_name !== undefined) member.display_name = input.display_name.trim();
+    if (input.role !== undefined) member.role = input.role;
+    member.updated_at = nowIsoUtc();
+    const invariant = ownerInvariantError(snap.household_members);
+    if (invariant) throw new Error(invariant);
+    this.persist();
+    return member;
+  }
+
+  async removeMember(input: { id: MemberId; actorId: MemberId }): Promise<void> {
+    const snap = this.ensureSnapshot();
+    const error = removeMemberError(snap.household_members, input.actorId, input.id);
+    if (error) throw new Error(error);
+    const member = snap.household_members.find((m) => m.id === input.id);
+    if (!member) throw new Error('Member not found.');
+    // Soft-delete only: their entries stay attributed to them.
+    member.is_deleted = 1;
+    member.status = 'removed';
+    member.updated_at = nowIsoUtc();
+    this.persist();
+    const prefs = await this.getPreferences();
+    if (prefs.active_member_id === input.id) {
+      const owner = snap.household_members.find(
+        (m) => m.is_deleted === 0 && m.status === 'active' && m.role === 'owner'
+      );
+      if (owner) await this.updatePreferences({ active_member_id: owner.id });
+    }
+  }
+
+  async updateMemberName(memberId: MemberId, displayName: string): Promise<void> {
+    const snap = this.ensureSnapshot();
+    const member = snap.household_members.find((m) => m.id === memberId);
     if (!member || !displayName.trim()) return;
     member.display_name = displayName.trim();
     member.updated_at = nowIsoUtc();
     this.persist();
   }
 
+  /** Viewer/unknown-author write guard (repository-level, both impls). */
+  private assertCanAuthor(authorId: MemberId): void {
+    const error = authorWriteError(this.ensureSnapshot().household_members, authorId);
+    if (error) throw new Error(error);
+  }
+
   async createAccount(input: CreateAccountInput): Promise<Account> {
+    this.assertCanAuthor(input.created_by);
     const snap = this.ensureSnapshot();
     const record: Account = {
       ...createSyncMetadata({
@@ -220,6 +314,7 @@ export class WebKhazanixRepository implements KhazanixRepository {
   }
 
   async createTransaction(input: CreateTransactionInput): Promise<Transaction> {
+    this.assertCanAuthor(input.created_by);
     const snap = this.ensureSnapshot();
     const record: Transaction = {
       ...createSyncMetadata({
@@ -288,6 +383,7 @@ export class WebKhazanixRepository implements KhazanixRepository {
   }
 
   async createRenewal(input: CreateRenewalInput): Promise<RecurringRenewal> {
+    this.assertCanAuthor(input.created_by);
     const snap = this.ensureSnapshot();
     const record: RecurringRenewal = {
       ...createSyncMetadata({
@@ -314,6 +410,7 @@ export class WebKhazanixRepository implements KhazanixRepository {
   }
 
   async markRenewalPaid(options: MarkRenewalPaidOptions): Promise<void> {
+    if (options.createTransaction) this.assertCanAuthor(options.createdBy);
     const snap = this.ensureSnapshot();
     const renewal = snap.recurring_renewals.find((r) => r.id === options.renewalId);
     if (!renewal) throw new Error('Renewal not found.');
@@ -394,6 +491,7 @@ export class WebKhazanixRepository implements KhazanixRepository {
   }
 
   async createAttachment(input: CreateAttachmentInput): Promise<Attachment> {
+    this.assertCanAuthor(input.created_by);
     const snap = this.ensureSnapshot();
     const record: Attachment = {
       ...createSyncMetadata({
@@ -464,7 +562,23 @@ export class WebKhazanixRepository implements KhazanixRepository {
 
   async loadSampleData(): Promise<void> {
     const snap = this.ensureSnapshot();
-    const sample = buildSampleData();
+    // Demo entries need a second member: reuse an existing non-owner, or
+    // add the stable sample member (renameable/removable like any member).
+    let second = snap.household_members.find(
+      (m) => m.is_deleted === 0 && m.status === 'active' && m.role !== 'owner'
+    );
+    if (!second) {
+      second = buildSampleSecondMember();
+      const known = snap.household_members.find((m) => m.id === second!.id);
+      if (known) {
+        known.is_deleted = 0;
+        known.status = 'active';
+        second = known;
+      } else {
+        snap.household_members.push(second);
+      }
+    }
+    const sample = buildSampleData(new Date(), second.id);
     // Sample accounts: add missing only, never overwrite a user's account.
     const knownAccounts = new Set(snap.accounts.map((a) => a.id));
     snap.accounts = [...snap.accounts, ...sample.accounts.filter((a) => !knownAccounts.has(a.id))];
@@ -490,8 +604,12 @@ export class WebKhazanixRepository implements KhazanixRepository {
 
   async importBackup(payload: BackupPayload): Promise<{ mergedCount: number }> {
     const snap = this.ensureSnapshot();
+    payload = { ...payload, tables: migrateLegacySnapshot(payload.tables).snapshot };
+    const mergedMembers = mergeRecordsLww(snap.household_members, payload.tables.household_members);
+    const invariant = ownerInvariantError(mergedMembers);
+    if (invariant) throw new Error(`Backup import would break the household: ${invariant}`);
     snap.households = mergeRecordsLww(snap.households, payload.tables.households);
-    snap.household_members = mergeRecordsLww(snap.household_members, payload.tables.household_members);
+    snap.household_members = mergedMembers;
     snap.accounts = mergeRecordsLww(snap.accounts, payload.tables.accounts);
     snap.categories = mergeRecordsLww(snap.categories, payload.tables.categories);
     snap.recurring_renewals = mergeRecordsLww(snap.recurring_renewals, payload.tables.recurring_renewals);

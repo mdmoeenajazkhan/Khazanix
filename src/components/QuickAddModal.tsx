@@ -5,7 +5,8 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { MIN_TOUCH_TARGET, radius, spacing, typography, type ThemeColors } from '../constants/theme';
 import { useAppData } from '../context/AppDataContext';
 import { useTheme, useThemedStyles } from '../context/ThemeContext';
-import type { Category, MemberKey, Transaction, TransactionType, Visibility } from '../types/domain';
+import type { Category, MemberId, Transaction, TransactionType, Visibility } from '../types/domain';
+import { canWrite } from '../utils/members';
 import { showMessage } from '../utils/alerts';
 import {
   filterByScope,
@@ -41,15 +42,23 @@ export function QuickAddModal({ visible, onClose, editing = null }: QuickAddModa
  */
 function QuickAddForm({ onClose, editing }: { onClose: () => void; editing: Transaction | null }) {
   const {
-    accounts, categories, transactions, prefs, scope, getMemberLabel, currencySymbol,
+    accounts, categories, transactions, prefs, scope, members, activeMember,
+    canWriteActive, getMemberLabel, currencySymbol,
     createTransaction, updateTransaction, deleteTransaction,
   } = useAppData();
   const { colors } = useTheme();
   const { showToast } = useToast();
   const styles = useThemedStyles(createStyles);
 
-  const initialMember: MemberKey =
-    editing?.created_by ?? (scope !== 'combined' ? scope : prefs.active_member_key);
+  // Author defaults to the scoped member, else the active member; a viewer
+  // can never be the author, so fall back to the first writable member.
+  const writableMembers = members.filter((m) => canWrite(m.role));
+  const preferredMember =
+    editing?.created_by ?? (scope !== 'combined' ? scope : prefs.active_member_id);
+  const initialMember: MemberId =
+    writableMembers.find((m) => m.id === preferredMember)?.id ??
+    writableMembers[0]?.id ??
+    preferredMember;
   const defaultAccountId =
     editing?.account_id ??
     accounts.find((a) => a.id === prefs.last_used_account_id)?.id ??
@@ -59,7 +68,7 @@ function QuickAddForm({ onClose, editing }: { onClose: () => void; editing: Tran
   const [title, setTitle] = useState(editing?.title ?? '');
   const [amount, setAmount] = useState(editing ? formatAmountInput(String(editing.amount)) : '');
   const [accountId, setAccountId] = useState(defaultAccountId);
-  const [memberKey, setMemberKey] = useState<MemberKey>(initialMember);
+  const [memberId, setMemberId] = useState<MemberId>(initialMember);
   const [visibility, setVisibility] = useState<Visibility>(editing?.visibility ?? 'shared');
   const [occurredAt, setOccurredAt] = useState(editing?.occurred_at ?? todayIsoDate());
   const [tripTag, setTripTag] = useState(editing?.trip_tag ?? '');
@@ -89,8 +98,8 @@ function QuickAddForm({ onClose, editing }: { onClose: () => void; editing: Tran
     return map;
   }, [categories]);
   const frequentIds = useMemo(
-    () => recentFrequentCategoryIds(transactions, categories, type, memberKey),
-    [transactions, categories, type, memberKey]
+    () => recentFrequentCategoryIds(transactions, categories, type, memberId),
+    [transactions, categories, type, memberId]
   );
 
   // Smart default: most recent/frequent category for this type, else none
@@ -106,14 +115,14 @@ function QuickAddForm({ onClose, editing }: { onClose: () => void; editing: Tran
     expandedRootId ?? (editing ? (categoryMap.get(editing.category_id)?.parent_id ?? null) : null);
 
   const suggestions = useMemo(
-    () => recentTitleSuggestions(transactions, memberKey, title).filter((t) => t !== title.trim()),
-    [transactions, memberKey, title]
+    () => recentTitleSuggestions(transactions, memberId, title).filter((t) => t !== title.trim()),
+    [transactions, memberId, title]
   );
   const existingTripTags = useMemo(() => {
     const set = new Set<string>();
-    for (const tx of filterByScope(transactions, memberKey)) if (tx.trip_tag) set.add(tx.trip_tag);
+    for (const tx of filterByScope(transactions, memberId)) if (tx.trip_tag) set.add(tx.trip_tag);
     return Array.from(set).slice(0, 6);
-  }, [transactions, memberKey]);
+  }, [transactions, memberId]);
 
   const parsedAmount = parseAmountInput(amount);
   const amountError =
@@ -184,7 +193,7 @@ function QuickAddForm({ onClose, editing }: { onClose: () => void; editing: Tran
           title: finalTitle, amount: parsedAmount, type, account_id: accountId,
           category_id: categoryId, occurred_at: occurredAt.trim(),
           trip_tag: tripTag.trim() || null, notes: notes.trim() || null,
-          created_by: memberKey, visibility,
+          created_by: memberId, visibility,
         });
         onClose();
         showToast({
@@ -211,6 +220,7 @@ function QuickAddForm({ onClose, editing }: { onClose: () => void; editing: Tran
         <Button
           label={saving ? 'Saving…' : editing ? 'Save changes' : 'Save'}
           loading={saving}
+          disabled={!canWriteActive}
           accessibilityLabel={editing ? 'Save changes' : 'Save entry'}
           onPress={() => void handleSave()}
         />
@@ -286,11 +296,24 @@ function QuickAddForm({ onClose, editing }: { onClose: () => void; editing: Tran
       ) : null}
       {accountError ? <Text style={styles.error}>{accountError}</Text> : null}
 
-      <Text style={styles.groupLabel}>Member</Text>
-      <SegmentedControl<MemberKey>
-        accessibilityLabel="Member" value={memberKey} onChange={setMemberKey}
-        options={[{ key: 'me', label: getMemberLabel('me') }, { key: 'spouse', label: getMemberLabel('spouse') }]}
-      />
+      <Text style={styles.groupLabel}>Added by</Text>
+      <View style={styles.chipsWrap}>
+        {writableMembers.map((member) => (
+          <Chip
+            key={member.id}
+            label={member.display_name}
+            selected={member.id === memberId}
+            accessibilityLabel={`Added by ${member.display_name}`}
+            onPress={() => setMemberId(member.id)}
+          />
+        ))}
+      </View>
+      {!canWriteActive && activeMember ? (
+        <Text style={styles.selectedHint}>
+          {activeMember.display_name} is a viewer and cannot add or edit entries. Switch the
+          active member in Settings → Members to make changes.
+        </Text>
+      ) : null}
       <Text style={styles.groupLabel}>Visibility</Text>
       <SegmentedControl<Visibility>
         accessibilityLabel="Visibility" value={visibility} onChange={setVisibility}
@@ -298,7 +321,7 @@ function QuickAddForm({ onClose, editing }: { onClose: () => void; editing: Tran
       />
       {visibility === 'private' ? (
         <Text style={styles.selectedHint}>
-          Private entries show only in {getMemberLabel(memberKey)}&apos;s own view on this device.
+          Private entries show only in {getMemberLabel(memberId)}&apos;s own view on this device.
         </Text>
       ) : null}
 

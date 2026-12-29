@@ -33,7 +33,7 @@ npm run build:web         # Same export; Cloudflare Workers Builds build command
 - `src/db/sqliteRepository.ts` — Native iOS/Android `expo-sqlite` implementation (WAL, foreign keys, transactions, `kv-store` device prefs).
 - `src/db/webRepository.ts` — Expo Web/PWA `localStorage` fallback (selected via `src/db/index.web.ts`).
 - `src/services/` — Cross-platform backup (`expo-file-system` + `expo-sharing`), biometrics (`expo-local-authentication`), vault attachments (`expo-image-picker` + `expo-document-picker`), and env-only Supabase readiness checker.
-- `src/context/AppDataContext.tsx` — Reactive state store + household scope toggle (`combined` | `me` | `spouse`).
+- `src/context/AppDataContext.tsx` — Reactive state store + household scope (`combined` | member UUID; Combined hides all private, D-7), active member + role gating. `src/utils/members.ts` holds pure member/role rules + legacy `me`/`spouse` migration (M1).
 - `src/components/` — Design-system library (`Screen`/`AppHeader`/`BottomSheet`, `Button`, `Chip`/`SegmentedControl`, `Fields`, `ListRow`/`MoneyText`/`Avatar`, `Toast`, `UiPrimitives`) plus `ScopeToggle`, `QuickAddModal`, `Charts` (custom-View donut/cash-flow, D5), `DetailSheets`, `HeaderActions`. Screens compose these; no screen-local chip/input/button/sheet styles.
 - `src/screens/` — `DashboardScreen` (Home), `TransactionsScreen` (Ledger), `RenewalsScreen`, `VaultScreen`, `SettingsScreen` (avatar overlay, not a tab), `OnboardingScreen` (first-run, skippable). Shared sheets: `RenewalFormSheet` (add/edit), `AccountFormSheet` (onboarding + Settings).
 - `supabase/migrations/001_init.sql` — Draft PostgreSQL schema + Row-Level Security (RLS) policies for Phase 2/3.
@@ -42,7 +42,7 @@ npm run build:web         # Same export; Cloudflare Workers Builds build command
 - `tests/` — Fast Node unit tests for pure business logic.
 
 ## Core Invariants (Never Violate)
-1. **Sync-Ready Metadata on EVERY Domain Table:** `id` (client UUID via `expo-crypto`, never auto-increment integers), `household_id` (default `'local-household'`), `created_by` (`'me' | 'spouse'`), `updated_at` (ISO UTC), `is_deleted` (`0 | 1` soft-delete flag), `visibility` (`'shared' | 'private'`, default `'shared'`).
+1. **Sync-Ready Metadata on EVERY Domain Table:** `id` (client UUID via `expo-crypto`, never auto-increment integers), `household_id` (default `'local-household'`), `created_by` (member UUID, `household_members.id`; legacy `me`/`spouse` retired in schema v2/M1), `updated_at` (ISO UTC), `is_deleted` (`0 | 1` soft-delete flag), `visibility` (`'shared' | 'private'`, default `'shared'`). Roles owner/admin/member/viewer, exactly one active owner (D-2); local roles gate this device only, not security.
 2. **Soft Delete Only:** User records are archived with `is_deleted = 1` and a refreshed `updated_at` timestamp so deletions propagate in delta sync. Only demo rows marked `is_sample = 1` are purged by "Clear Sample Data".
 3. **Expo Go Compatibility (Phase 1):** Do not add libraries requiring custom native code / prebuild outside Expo Go's supported SDK modules.
 4. **Cross-Platform iOS & Android Rules:**
@@ -60,4 +60,4 @@ npm run build:web         # Same export; Cloudflare Workers Builds build command
 - [`qa-verify`](.agent/skills/qa-verify/SKILL.md) — Pre-commit checks: typecheck, lint, tests, `expo-doctor`, cross-platform audit, and secret leak scan.
 
 ## Further Reading
-- [README.md](README.md) · [docs/DESIGN.md](docs/DESIGN.md) · [docs/PRD.md](docs/PRD.md) · [docs/INVITES_PLAN.md](docs/INVITES_PLAN.md) (invite-members plan M1–M4, planned — not implemented; current model is fixed two-member local) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/SCHEMA.md](docs/SCHEMA.md) · [docs/SECURITY_AND_PRIVACY.md](docs/SECURITY_AND_PRIVACY.md) · [ADR-001](docs/DECISIONS/ADR-001-local-first-expo-sqlite.md) · [llms.txt](llms.txt)
+- [README.md](README.md) · [docs/DESIGN.md](docs/DESIGN.md) · [docs/PRD.md](docs/PRD.md) · [docs/INVITES_PLAN.md](docs/INVITES_PLAN.md) (invite-members plan M1–M4; M1 N-member local model implemented, invites/sync M2/M3 planned) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/SCHEMA.md](docs/SCHEMA.md) · [docs/SECURITY_AND_PRIVACY.md](docs/SECURITY_AND_PRIVACY.md) · [ADR-001](docs/DECISIONS/ADR-001-local-first-expo-sqlite.md) · [ADR-002](docs/DECISIONS/ADR-002-member-identity-uuid.md) · [llms.txt](llms.txt)

@@ -11,9 +11,23 @@ import {
 } from '../constants/theme';
 import { useTheme, useThemedStyles } from '../context/ThemeContext';
 import { formatCurrency } from '../utils/finance';
+import { memberColorForId } from '../utils/members';
 
-/** Member avatar with stable colour per member key (me = gold, spouse = teal). */
-export function Avatar({ name, memberKey, size = 36 }: { name: string; memberKey?: string; size?: number }) {
+/**
+ * Member avatar. Colour comes from the member's palette colour when known,
+ * else deterministically from the member id (M1 N-member palette).
+ */
+export function Avatar({
+  name,
+  color,
+  memberId,
+  size = 36,
+}: {
+  name: string;
+  color?: string;
+  memberId?: string;
+  size?: number;
+}) {
   const { colors } = useTheme();
   const initials = name
     .trim()
@@ -21,8 +35,8 @@ export function Avatar({ name, memberKey, size = 36 }: { name: string; memberKey
     .slice(0, 2)
     .map((part) => part.charAt(0).toUpperCase())
     .join('') || '?';
-  const background = memberKey === 'spouse' ? colors.info : colors.primary;
-  const foreground = memberKey === 'spouse' ? colors.white : colors.onPrimary;
+  const background = color ?? (memberId ? memberColorForId(memberId) : colors.primary);
+  const foreground = color || memberId ? colors.white : colors.onPrimary;
   return (
     <View
       accessibilityLabel={name}

@@ -13,10 +13,10 @@ Every row in every domain table carries six mandatory metadata columns:
 |---|---|---|
 | `id` | UUID string | Client-side UUID v4 (`expo-crypto`), preventing ID collisions when two phones create records offline. |
 | `household_id` | string | Groups household records (default `'local-household'` in Phase 1; maps to Supabase `households.id` UUID in Phase 2). |
-| `created_by` | `'me' \| 'spouse'` | Tracks authorship for household filtering and RLS checks. |
+| `created_by` | member UUID | Tracks authorship (`household_members.id`) for household filtering and future RLS checks. Legacy `me`/`spouse` keys migrated in schema v2 (M1). |
 | `updated_at` | ISO 8601 UTC | Monotonic change timestamp used for delta queries (`updated_at > last_synced_at`) and LWW resolution. |
 | `is_deleted` | `0 \| 1` | Tombstone soft-delete flag so deletions propagate safely across devices. |
-| `visibility` | `'shared' \| 'private'` | Controls whether a row is visible to the spouse during cloud sync (defaults to `'shared'`). |
+| `visibility` | `'shared' \| 'private'` | Controls whether a row is visible to other members (Combined/other scopes today; cloud sync later) (defaults to `'shared'`). |
 
 ## 3. Conflict Resolution (Last-Write-Wins)
 Implemented in [`src/utils/sync.ts`](../src/utils/sync.ts) via `resolveLastWriteWins(local, remote)`:
