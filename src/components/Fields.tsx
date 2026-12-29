@@ -80,6 +80,8 @@ export function AmountField({
   currencySymbol = '₹',
   error,
   placeholder = '0',
+  autoFocus = false,
+  large = false,
 }: {
   label: string;
   value: string;
@@ -87,6 +89,9 @@ export function AmountField({
   currencySymbol?: string;
   error?: string | null;
   placeholder?: string;
+  autoFocus?: boolean;
+  /** Hero size for amount-first capture (Quick Add). */
+  large?: boolean;
 }) {
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
@@ -94,15 +99,16 @@ export function AmountField({
     <View style={styles.field}>
       <Text style={styles.label}>{label}</Text>
       <View style={[styles.amountWrap, error ? styles.inputError : null]}>
-        <Text style={styles.currency}>{currencySymbol}</Text>
+        <Text style={[styles.currency, large && styles.currencyLarge]}>{currencySymbol}</Text>
         <TextInput
           accessibilityLabel={label}
+          autoFocus={autoFocus}
           value={value}
           onChangeText={(raw) => onChangeText(formatAmountInput(raw))}
           placeholder={placeholder}
           placeholderTextColor={colors.textMuted}
           keyboardType="decimal-pad"
-          style={styles.amountInput}
+          style={[styles.amountInput, large && styles.amountInputLarge]}
         />
       </View>
       {error ? (
@@ -184,6 +190,8 @@ const createStyles = (colors: ThemeColors) =>
       fontVariant: ['tabular-nums'],
       paddingVertical: spacing.sm,
     },
-    hint: { ...typography.caption, color: colors.textMuted },
+    currencyLarge: { fontSize: 28, lineHeight: 34 },
+  amountInputLarge: { fontSize: 34, lineHeight: 40, paddingVertical: spacing.md },
+  hint: { ...typography.caption, color: colors.textMuted },
     error: { ...typography.caption, color: colors.expense },
   });

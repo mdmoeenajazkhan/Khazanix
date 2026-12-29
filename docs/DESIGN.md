@@ -1,12 +1,13 @@
 # Design — Khazanix
 
-**Status:** UI-1 and UI-2 implemented (2026-12-30); UI-3 → UI-4 proposed. Decisions
-**D1 gold/emerald palette**, **D3 centre-+ navigation** and **D5 custom charts**
-decided 2026-12-30. D2 and D4 remain open.
+**Status:** UI-1, UI-2 and UI-3 implemented (2026-12-30); UI-4 proposed. Decisions
+**D1 gold/emerald palette**, **D2 hide private entries outside owner scope**,
+**D3 centre-+ navigation** and **D5 custom charts** decided 2026-12-30.
+D4 remains open.
 **Baseline reviewed:** `main` @ `d398d3c`, version `0.1.0` (Phase 1 local-first MVP)
 **Scope of this document:** UI/UX review findings, target design system, screen-by-screen
 target experience, and a phased implementation plan (UI-1 → UI-4). §4 and the UI-1 scope
-and the UI-2 scope in §6 are implemented; the remaining "target" sections are not yet built.
+the UI-2 scope and the UI-3 scope in §6 are implemented; the remaining "target" sections are not yet built.
 Product scope lives in [PRD.md](PRD.md); technical design in
 [ARCHITECTURE.md](ARCHITECTURE.md); schema in [SCHEMA.md](SCHEMA.md); security in
 [SECURITY_AND_PRIVACY.md](SECURITY_AND_PRIVACY.md).
@@ -381,19 +382,31 @@ detail under "Details"). Every empty state has an icon and a CTA.
 ### 5.10 Privacy and trust behaviour (UI contract)
 
 - Private entries: hidden outside the owner's scope **on this device today**
-  (decision D2 below), badged for the owner, and described accurately in Settings.
+  (decision D2, implemented UI-3), badged for the owner, and described in
+  Settings → Private entries. Semantics: Combined hides **both** members'
+  private entries; a member's scope shows only their own entries incl.
+  private; every aggregate (Home metrics/breakdown/insight/cash-flow/recent,
+  account balances, ledger summary, overdue badge, Renewals, Vault) uses the
+  same filter, so private amounts never move a total shown outside the
+  owner's scope. Balances are labelled per scope on Home. Backups/CSV still
+  include private entries (owner's own export; warned as unencrypted).
+  This is view filtering on a shared device, not access control: anyone who
+  can unlock the app can switch to the owner's view until sync/RLS lands.
 - Backup export: warn at share time — "This backup file is not encrypted. Store it
   somewhere private." Encrypted backup remains Phase 3 (PRD).
 - Sample data is always visibly sample (banner + badge) until cleared.
 
 ### 5.11 Category taxonomy (seed additions)
 
-Add root categories with stable UUIDs (migration-safe, `is_sample: 0` base
-catalog): **Food & Dining** (Groceries moves here or stays under Home — decide in
-UI-3), **Shopping**, **EMI & Loans**, **Investments** (SIP, PPF/EPF, Stocks),
-**Subscriptions**, **Education**, **Domestic Help**, **Gifts & Occasions**,
-**Personal Care**, **Kids & Family**. Existing IDs never change; additions only,
-mirrored in `docs/SCHEMA.md` seed notes if the catalog is documented there.
+Implemented UI-3: root categories **Food & Dining** (Dining Out, Food
+Delivery children; **Groceries stays under Home & Living** so existing entries
+keep their category), **Shopping**, **EMI & Loans**, **Investments** (SIP /
+Mutual Funds, PPF / EPF, Stocks), **Subscriptions**, **Education**,
+**Domestic Help**, **Gifts & Occasions**, **Personal Care**, **Kids & Family**
+— stable UUIDs, `is_sample: 0`. Existing installs gain them via an
+idempotent catalog merge on launch (SQLite `INSERT OR IGNORE`, web
+`mergeBaseCategories`); user rows are never overwritten. Mirrored in
+`docs/SCHEMA.md`.
 
 ---
 
@@ -488,12 +501,23 @@ D2 (F4) if not already shipped as a hotfix.
 **Files:** `src/components/QuickAddModal.tsx` (→ sheet), `TransactionsScreen.tsx`,
 `src/db/repository.ts` + both implementations, `src/db/seedData.ts`,
 `src/utils/finance.ts`, tests, docs/CHANGELOG.
-**Acceptance:**
+**Acceptance (UI-3 implemented 2026-12-30):**
 - [ ] Timed test: log a UPI expense in ≤3 taps / ≤10s from Home.
-- [ ] Edit preserves UUID/`created_by`, refreshes `updated_at`; delete + undo
+      *Flow is structured amount → category → Save with smart defaults;
+      timed device test still owed (no Expo Go run yet).*
+- [x] Edit preserves UUID/`created_by`, refreshes `updated_at`; delete + undo
       restores the row; both covered by tests where logic is pure.
-- [ ] Invalid dates/amounts are impossible or inline-flagged, never alert-only.
-- [ ] New categories appear for existing installs without duplicating on re-seed.
+      *`applyTransactionUpdate`/`applyTransactionRestore` unit-tested;
+      repository parity SQLite + web. Undo on create (soft delete), edit
+      (revert), and ledger delete (restore).*
+- [x] Invalid dates/amounts are impossible or inline-flagged, never alert-only.
+- [x] New categories appear for existing installs without duplicating on re-seed.
+      *Idempotent merge unit-tested; SQLite insert-or-ignore on launch.*
+- [x] Private entries hidden outside owner scope everywhere (D2/F4),
+      incl. Combined hiding both members' private entries and balances.
+      *Visibility matrix + metrics/balances unit-tested.*
+- Swipe actions deferred: no gesture library installed; long-press menu +
+  detail Edit/Delete instead (no new native dependency).
 
 ### UI-4 — Renewals, Vault, Settings, onboarding
 
@@ -527,7 +551,7 @@ ship them first as small fixes ahead of the phases.
 | # | Decision | Recommendation |
 |---|---|---|
 | D1 | Brand palette: warm gold/emerald (§4.1) vs keep navy/sky | **Decided 2026-12-30: gold/emerald** (implemented in UI-1) |
-| D2 | Private entries on a shared device today: hide outside owner scope, or label-only until sync | Hide now; label honestly in Settings |
+| D2 | Private entries on a shared device today: hide outside owner scope, or label-only until sync | **Decided 2026-12-30: hide now** (Combined hides both members' private entries; balances follow the same filter); labelled honestly in Settings |
 | D3 | Navigation: centre-+ with Settings behind avatar vs keep 5 tabs | **Decided 2026-12-30: centre-+** (implemented in UI-2) |
 | D4 | Sample data: opt-in during onboarding vs pre-loaded with banner | Opt-in (§5.2) |
 | D5 | Charts: custom SVG/views vs adding a chart library | **Decided 2026-12-30: custom views** (implemented in UI-2, no dependency) |

@@ -268,6 +268,18 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
         </View>
       </Card>
 
+      <SectionHeader title="Private entries" subtitle="What “Private” means today" />
+      <Card style={styles.card}>
+        <Text style={styles.actionDesc}>
+          A private entry shows only in its owner&apos;s own view (tap their name at the top of
+          Home or Ledger). It is hidden from the Combined view, from the other member&apos;s
+          view, and from totals, balances, search and the Vault in those views. Everything is
+          still stored on this one device — anyone who can unlock the app and switch to the
+          owner&apos;s view can see it, and backups/exports include private entries. Family
+          sync with per-member privacy is not set up yet.
+        </Text>
+      </Card>
+
       <SectionHeader title="Backup & Export" subtitle="Keep private copies somewhere safe" />
       <Card style={styles.card}>
         <ListRow

@@ -1,13 +1,21 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { spacing, typography, type ThemeColors } from '../constants/theme';
+import { MIN_TOUCH_TARGET, radius, spacing, typography, type ThemeColors } from '../constants/theme';
 import { useAppData } from '../context/AppDataContext';
-import { useThemedStyles } from '../context/ThemeContext';
-import type { MemberKey, TransactionType, Visibility } from '../types/domain';
+import { useTheme, useThemedStyles } from '../context/ThemeContext';
+import type { Category, MemberKey, Transaction, TransactionType, Visibility } from '../types/domain';
 import { showMessage } from '../utils/alerts';
-import { getCategoryDisplayName, todayIsoDate } from '../utils/finance';
-import { dateInputError, parseAmountInput } from '../utils/input';
+import {
+  filterByScope,
+  getCategoryDisplayName,
+  recentFrequentCategoryIds,
+  recentTitleSuggestions,
+  resolveTransactionTitle,
+  todayIsoDate,
+} from '../utils/finance';
+import { dateInputError, formatAmountInput, parseAmountInput } from '../utils/input';
 import { Button } from './Button';
 import { Chip, SegmentedControl } from './Chip';
 import { AmountField, DateField, TextField } from './Fields';
@@ -17,103 +25,173 @@ import { useToast } from './Toast';
 interface QuickAddModalProps {
   visible: boolean;
   onClose: () => void;
+  /** When set, the sheet edits this entry instead of creating one (UI-3). */
+  editing?: Transaction | null;
 }
 
-export function QuickAddModal({ visible, onClose }: QuickAddModalProps) {
+export function QuickAddModal({ visible, onClose, editing = null }: QuickAddModalProps) {
   if (!visible) return null;
-  return <QuickAddForm onClose={onClose} />;
+  return <QuickAddForm key={editing?.id ?? 'new'} onClose={onClose} editing={editing} />;
 }
 
-function QuickAddForm({ onClose }: { onClose: () => void }) {
+/**
+ * Amount-first capture (DESIGN.md §5.4): amount → category → Save is the
+ * whole path for a typical expense; everything else has a smart default or
+ * lives under "More details". Title is optional (falls back to category).
+ */
+function QuickAddForm({ onClose, editing }: { onClose: () => void; editing: Transaction | null }) {
   const {
-    accounts,
-    categories,
-    transactions,
-    prefs,
-    getMemberLabel,
-    currencySymbol,
-    createTransaction,
+    accounts, categories, transactions, prefs, scope, getMemberLabel, currencySymbol,
+    createTransaction, updateTransaction, deleteTransaction,
   } = useAppData();
+  const { colors } = useTheme();
   const { showToast } = useToast();
   const styles = useThemedStyles(createStyles);
 
+  const initialMember: MemberKey =
+    editing?.created_by ?? (scope !== 'combined' ? scope : prefs.active_member_key);
   const defaultAccountId =
-    accounts.find((a) => a.id === prefs.last_used_account_id)?.id ?? accounts[0]?.id ?? '';
+    editing?.account_id ??
+    accounts.find((a) => a.id === prefs.last_used_account_id)?.id ??
+    accounts[0]?.id ?? '';
 
-  const [type, setType] = useState<TransactionType>('expense');
-  const [title, setTitle] = useState('');
-  const [amount, setAmount] = useState('');
+  const [type, setType] = useState<TransactionType>(editing?.type ?? 'expense');
+  const [title, setTitle] = useState(editing?.title ?? '');
+  const [amount, setAmount] = useState(editing ? formatAmountInput(String(editing.amount)) : '');
   const [accountId, setAccountId] = useState(defaultAccountId);
-  const [selectedCategoryId, setSelectedCategoryId] = useState('');
-  const [occurredAt, setOccurredAt] = useState(() => todayIsoDate());
-  const [tripTag, setTripTag] = useState('');
-  const [notes, setNotes] = useState('');
-  const [memberKey, setMemberKey] = useState<MemberKey>(prefs.active_member_key);
-  const [visibility, setVisibility] = useState<Visibility>('shared');
+  const [memberKey, setMemberKey] = useState<MemberKey>(initialMember);
+  const [visibility, setVisibility] = useState<Visibility>(editing?.visibility ?? 'shared');
+  const [occurredAt, setOccurredAt] = useState(editing?.occurred_at ?? todayIsoDate());
+  const [tripTag, setTripTag] = useState(editing?.trip_tag ?? '');
+  const [notes, setNotes] = useState(editing?.notes ?? '');
+  const [moreOpen, setMoreOpen] = useState(
+    Boolean(editing && (editing.trip_tag || editing.notes || editing.occurred_at !== todayIsoDate()))
+  );
   const [saving, setSaving] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
+  const [expandedRootId, setExpandedRootId] = useState<string | null>(null);
 
   const categoryMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
-  const selectableCategories = useMemo(() => {
-    const filtered = categories.filter((c) => c.kind === type);
-    const leaves = filtered.filter((c) => c.parent_id !== null);
-    const list = leaves.length > 0 ? leaves : filtered;
-    return list.sort((a, b) =>
-      getCategoryDisplayName(a.id, categoryMap).localeCompare(
-        getCategoryDisplayName(b.id, categoryMap)
-      )
-    );
-  }, [categories, type, categoryMap]);
+  const roots = useMemo(
+    () => categories.filter((c) => c.kind === type && c.parent_id === null),
+    [categories, type]
+  );
+  const childrenOf = useMemo(() => {
+    const map = new Map<string, Category[]>();
+    for (const c of categories) {
+      if (c.parent_id) {
+        const list = map.get(c.parent_id) ?? [];
+        list.push(c);
+        map.set(c.parent_id, list);
+      }
+    }
+    return map;
+  }, [categories]);
+  const frequentIds = useMemo(
+    () => recentFrequentCategoryIds(transactions, categories, type, memberKey),
+    [transactions, categories, type, memberKey]
+  );
 
-  const categoryId = selectableCategories.some((c) => c.id === selectedCategoryId)
-    ? selectedCategoryId
-    : selectableCategories[0]?.id ?? '';
+  // Smart default: most recent/frequent category for this type, else none
+  // (inline prompt on save) — never the alphabetical first (F1).
+  const smartDefaultCategoryId =
+    editing && editing.type === type ? editing.category_id : frequentIds[0] ?? '';
+  const categoryId =
+    selectedCategoryId !== null && categoryMap.get(selectedCategoryId)?.kind === type
+      ? selectedCategoryId
+      : smartDefaultCategoryId;
+  const selectedCategory = categoryMap.get(categoryId);
+  const effectiveExpandedRootId =
+    expandedRootId ?? (editing ? (categoryMap.get(editing.category_id)?.parent_id ?? null) : null);
 
+  const suggestions = useMemo(
+    () => recentTitleSuggestions(transactions, memberKey, title).filter((t) => t !== title.trim()),
+    [transactions, memberKey, title]
+  );
   const existingTripTags = useMemo(() => {
     const set = new Set<string>();
-    for (const tx of transactions) {
-      if (tx.trip_tag) set.add(tx.trip_tag);
-    }
+    for (const tx of filterByScope(transactions, memberKey)) if (tx.trip_tag) set.add(tx.trip_tag);
     return Array.from(set).slice(0, 6);
-  }, [transactions]);
+  }, [transactions, memberKey]);
 
   const parsedAmount = parseAmountInput(amount);
-  const titleError = submitted && !title.trim() ? 'Enter a short description.' : null;
   const amountError =
     submitted && (!Number.isFinite(parsedAmount) || parsedAmount <= 0)
-      ? 'Enter an amount greater than 0.'
-      : null;
-  const selectionError =
-    submitted && (!accountId || !categoryId) ? 'Select both an account and a category.' : null;
+      ? 'Enter an amount greater than 0.' : null;
+  const categoryError = submitted && !categoryId ? 'Pick a category.' : null;
+  const accountError = submitted && !accountId ? 'Pick an account.' : null;
+
+  const renderCategoryTile = (cat: Category, label?: string) => {
+    const selected = cat.id === categoryId;
+    const hasChildren = cat.parent_id === null && (childrenOf.get(cat.id) ?? []).length > 0;
+    return (
+      <Pressable
+        key={cat.id}
+        accessibilityRole="button"
+        accessibilityLabel={`Category ${getCategoryDisplayName(cat.id, categoryMap)}`}
+        accessibilityState={{ selected, expanded: hasChildren ? effectiveExpandedRootId === cat.id : undefined }}
+        onPress={() => {
+          if (hasChildren) {
+            setExpandedRootId(effectiveExpandedRootId === cat.id ? '' : cat.id);
+          } else {
+            setSelectedCategoryId(cat.id);
+          }
+        }}
+        style={({ pressed }) => [styles.catTile, selected && styles.catTileSelected, pressed && styles.pressed]}
+      >
+        <View style={[styles.catIcon, { backgroundColor: `${cat.color}22` }]}>
+          <Ionicons name={(cat.icon as keyof typeof Ionicons.glyphMap) ?? 'pricetag-outline'} size={20} color={cat.color} />
+        </View>
+        <Text style={[styles.catLabel, selected && styles.catLabelSelected]} numberOfLines={2}>
+          {label ?? cat.name}
+        </Text>
+        {hasChildren ? (
+          <Ionicons name={effectiveExpandedRootId === cat.id ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} />
+        ) : null}
+      </Pressable>
+    );
+  };
 
   const handleSave = async () => {
     setSubmitted(true);
-    if (
-      !title.trim() ||
-      !Number.isFinite(parsedAmount) ||
-      parsedAmount <= 0 ||
-      !accountId ||
-      !categoryId ||
-      dateInputError(occurredAt)
-    ) {
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || !accountId || !categoryId || dateInputError(occurredAt)) {
+      if (dateInputError(occurredAt)) setMoreOpen(true);
       return;
     }
+    const finalTitle = resolveTransactionTitle(title, selectedCategory?.name ?? 'Entry');
     try {
       setSaving(true);
-      await createTransaction({
-        title: title.trim(),
-        amount: parsedAmount,
-        type,
-        account_id: accountId,
-        category_id: categoryId,
-        occurred_at: occurredAt.trim(),
-        trip_tag: tripTag.trim() || null,
-        notes: notes.trim() || null,
-        created_by: memberKey,
-        visibility,
-      });
-      onClose();
-      showToast({ message: `${type === 'income' ? 'Income' : 'Expense'} saved.` });
+      if (editing) {
+        const original = editing;
+        await updateTransaction({
+          id: editing.id, account_id: accountId, category_id: categoryId, type,
+          amount: parsedAmount, occurred_at: occurredAt.trim(), title: finalTitle,
+          notes: notes.trim() || null, trip_tag: tripTag.trim() || null, visibility,
+        });
+        onClose();
+        showToast({
+          message: 'Entry updated.', actionLabel: 'Undo',
+          onAction: () => void updateTransaction({
+            id: original.id, account_id: original.account_id, category_id: original.category_id,
+            type: original.type, amount: original.amount, occurred_at: original.occurred_at,
+            title: original.title, notes: original.notes, trip_tag: original.trip_tag,
+            visibility: original.visibility,
+          }),
+        });
+      } else {
+        const created = await createTransaction({
+          title: finalTitle, amount: parsedAmount, type, account_id: accountId,
+          category_id: categoryId, occurred_at: occurredAt.trim(),
+          trip_tag: tripTag.trim() || null, notes: notes.trim() || null,
+          created_by: memberKey, visibility,
+        });
+        onClose();
+        showToast({
+          message: `${type === 'income' ? 'Income' : 'Expense'} saved.`, actionLabel: 'Undo',
+          onAction: () => void deleteTransaction(created.id),
+        });
+      }
     } catch (err) {
       showMessage('Save failed', err instanceof Error ? err.message : 'Unable to save entry.');
     } finally {
@@ -121,105 +199,128 @@ function QuickAddForm({ onClose }: { onClose: () => void }) {
     }
   };
 
+  const expandedRoot = effectiveExpandedRootId ? categoryMap.get(effectiveExpandedRootId) : undefined;
+  const expandedChildren = effectiveExpandedRootId ? (childrenOf.get(effectiveExpandedRootId) ?? []) : [];
+
   return (
-    <BottomSheet visible title="Quick Add Transaction" onClose={onClose}>
+    <BottomSheet
+      visible
+      title={editing ? 'Edit entry' : 'Add entry'}
+      onClose={onClose}
+      footer={
+        <Button
+          label={saving ? 'Saving…' : editing ? 'Save changes' : 'Save'}
+          loading={saving}
+          accessibilityLabel={editing ? 'Save changes' : 'Save entry'}
+          onPress={() => void handleSave()}
+        />
+      }
+    >
       <SegmentedControl<TransactionType>
-        accessibilityLabel="Entry type"
-        value={type}
-        onChange={setType}
-        options={[
-          { key: 'expense', label: 'Expense' },
-          { key: 'income', label: 'Income' },
-        ]}
+        accessibilityLabel="Entry type" value={type}
+        onChange={(next) => { setType(next); setSelectedCategoryId(null); setExpandedRootId(null); }}
+        options={[{ key: 'expense', label: 'Expense' }, { key: 'income', label: 'Income' }]}
       />
-      <AmountField
-        label="Amount"
-        value={amount}
-        onChangeText={setAmount}
-        currencySymbol={currencySymbol}
-        error={amountError}
-      />
-      <TextField
-        label="Description"
-        value={title}
-        onChangeText={setTitle}
-        placeholder="e.g., Fuel refill, Groceries, Goa Flight"
-        error={titleError}
-      />
-      <Text style={styles.groupLabel}>Account (remembers last used)</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>
-        {accounts.map((acc) => (
-          <Chip
-            key={acc.id}
-            label={acc.name}
-            selected={acc.id === accountId}
-            onPress={() => setAccountId(acc.id)}
-          />
-        ))}
-      </ScrollView>
+      <AmountField label="Amount" value={amount} onChangeText={setAmount}
+        currencySymbol={currencySymbol} error={amountError} autoFocus={!editing} large />
+
       <Text style={styles.groupLabel}>Category</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>
-        {selectableCategories.map((cat) => (
-          <Chip
-            key={cat.id}
-            label={getCategoryDisplayName(cat.id, categoryMap)}
-            selected={cat.id === categoryId}
-            onPress={() => setSelectedCategoryId(cat.id)}
-          />
+      {frequentIds.length > 0 ? (
+        <>
+          <Text style={styles.subLabel}>Recent & frequent</Text>
+          <View style={styles.catGrid}>
+            {frequentIds.map((id) => categoryMap.get(id))
+              .filter((c): c is Category => Boolean(c))
+              .map((cat) => renderCategoryTile(cat, getCategoryDisplayName(cat.id, categoryMap)))}
+          </View>
+        </>
+      ) : null}
+      <Text style={styles.subLabel}>All categories</Text>
+      <View style={styles.catGrid}>{roots.map((root) => renderCategoryTile(root))}</View>
+      {expandedRoot && expandedChildren.length > 0 ? (
+        <>
+          <Text style={styles.subLabel}>{expandedRoot.name}</Text>
+          <View style={styles.catGrid}>
+            {/* Root itself stays selectable as its General tile. */}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Category ${expandedRoot.name} general`}
+              accessibilityState={{ selected: categoryId === expandedRoot.id }}
+              onPress={() => setSelectedCategoryId(expandedRoot.id)}
+              style={({ pressed }) => [styles.catTile, categoryId === expandedRoot.id && styles.catTileSelected, pressed && styles.pressed]}
+            >
+              <View style={[styles.catIcon, { backgroundColor: `${expandedRoot.color}22` }]}>
+                <Ionicons name={(expandedRoot.icon as keyof typeof Ionicons.glyphMap) ?? 'pricetag-outline'} size={20} color={expandedRoot.color} />
+              </View>
+              <Text style={styles.catLabel} numberOfLines={2}>{expandedRoot.name} · General</Text>
+            </Pressable>
+            {expandedChildren.map((child) => renderCategoryTile(child))}
+          </View>
+        </>
+      ) : null}
+      {selectedCategory ? (
+        <Text style={styles.selectedHint}>Selected: {getCategoryDisplayName(selectedCategory.id, categoryMap)}</Text>
+      ) : null}
+      {categoryError ? <Text style={styles.error}>{categoryError}</Text> : null}
+
+      <TextField label="Description (optional)" value={title} onChangeText={setTitle}
+        placeholder={selectedCategory ? `Defaults to “${selectedCategory.name}”` : 'e.g., Fuel refill'} />
+      {suggestions.length > 0 ? (
+        <View style={styles.chipsWrap}>
+          {suggestions.map((suggestion) => (
+            <Chip key={suggestion} label={suggestion} onPress={() => setTitle(suggestion)} />
+          ))}
+        </View>
+      ) : null}
+
+      <Text style={styles.groupLabel}>Account</Text>
+      <View style={styles.chipsWrap}>
+        {accounts.map((acc) => (
+          <Chip key={acc.id} label={acc.name} selected={acc.id === accountId} onPress={() => setAccountId(acc.id)} />
         ))}
-      </ScrollView>
-      {selectionError ? <Text style={styles.error}>{selectionError}</Text> : null}
+      </View>
+      {accountError ? <Text style={styles.error}>{accountError}</Text> : null}
+
       <Text style={styles.groupLabel}>Member</Text>
       <SegmentedControl<MemberKey>
-        accessibilityLabel="Member"
-        value={memberKey}
-        onChange={setMemberKey}
-        options={[
-          { key: 'me', label: getMemberLabel('me') },
-          { key: 'spouse', label: getMemberLabel('spouse') },
-        ]}
+        accessibilityLabel="Member" value={memberKey} onChange={setMemberKey}
+        options={[{ key: 'me', label: getMemberLabel('me') }, { key: 'spouse', label: getMemberLabel('spouse') }]}
       />
       <Text style={styles.groupLabel}>Visibility</Text>
       <SegmentedControl<Visibility>
-        accessibilityLabel="Visibility"
-        value={visibility}
-        onChange={setVisibility}
-        options={[
-          { key: 'shared', label: 'Shared' },
-          { key: 'private', label: 'Private' },
-        ]}
+        accessibilityLabel="Visibility" value={visibility} onChange={setVisibility}
+        options={[{ key: 'shared', label: 'Shared' }, { key: 'private', label: 'Private' }]}
       />
-      <DateField label="Date" value={occurredAt} onChangeText={setOccurredAt} showError={submitted} />
-      <TextField
-        label="Trip / Event Tag (optional)"
-        value={tripTag}
-        onChangeText={setTripTag}
-        placeholder="e.g., Goa Trip 2026"
-      />
-      {existingTripTags.length > 0 ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>
-          {existingTripTags.map((tag) => (
-            <Chip
-              key={tag}
-              label={`#${tag}`}
-              selected={tripTag === tag}
-              onPress={() => setTripTag(tag)}
-            />
-          ))}
-        </ScrollView>
+      {visibility === 'private' ? (
+        <Text style={styles.selectedHint}>
+          Private entries show only in {getMemberLabel(memberKey)}&apos;s own view on this device.
+        </Text>
       ) : null}
-      <TextField
-        label="Notes (optional)"
-        value={notes}
-        onChangeText={setNotes}
-        placeholder="Invoice ref, split details, or reminder..."
-        multiline
-      />
-      <Button
-        label={saving ? 'Saving...' : 'Save Transaction'}
-        loading={saving}
-        onPress={() => void handleSave()}
-      />
+
+      <Pressable
+        accessibilityRole="button" accessibilityLabel="More details"
+        accessibilityState={{ expanded: moreOpen }}
+        onPress={() => setMoreOpen(!moreOpen)}
+        style={({ pressed }) => [styles.moreToggle, pressed && styles.pressed]}
+      >
+        <Text style={styles.moreLabel}>More details</Text>
+        <Ionicons name={moreOpen ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textSecondary} />
+      </Pressable>
+      {moreOpen ? (
+        <>
+          <DateField label="Date" value={occurredAt} onChangeText={setOccurredAt} showError={submitted} />
+          <TextField label="Trip / Event Tag (optional)" value={tripTag} onChangeText={setTripTag} placeholder="e.g., Goa Trip 2026" />
+          {existingTripTags.length > 0 ? (
+            <View style={styles.chipsWrap}>
+              {existingTripTags.map((tag) => (
+                <Chip key={tag} label={`#${tag}`} selected={tripTag === tag} onPress={() => setTripTag(tag)} />
+              ))}
+            </View>
+          ) : null}
+          <TextField label="Notes (optional)" value={notes} onChangeText={setNotes}
+            placeholder="Invoice ref, split details, or reminder..." multiline />
+        </>
+      ) : null}
     </BottomSheet>
   );
 }
@@ -227,6 +328,21 @@ function QuickAddForm({ onClose }: { onClose: () => void }) {
 const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     groupLabel: { ...typography.label, color: colors.textSecondary },
-    chipsRow: { gap: spacing.sm, paddingVertical: spacing.xs },
+    subLabel: { ...typography.caption, color: colors.textMuted },
+    chipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
     error: { ...typography.caption, color: colors.expense },
+    selectedHint: { ...typography.caption, color: colors.textMuted },
+    catGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+    catTile: {
+      width: '23%', minHeight: 76, alignItems: 'center', justifyContent: 'center', gap: 4,
+      paddingVertical: spacing.sm, paddingHorizontal: 2, borderRadius: radius.md,
+      borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card,
+    },
+    catTileSelected: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
+    catIcon: { width: 36, height: 36, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
+    catLabel: { ...typography.caption, color: colors.textSecondary, textAlign: 'center' },
+    catLabelSelected: { color: colors.text, fontWeight: '700' },
+    moreToggle: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: MIN_TOUCH_TARGET },
+    moreLabel: { ...typography.label, color: colors.textSecondary },
+    pressed: { opacity: 0.6 },
   });

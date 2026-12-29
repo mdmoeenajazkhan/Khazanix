@@ -91,11 +91,14 @@ export function BottomSheet({
   title,
   onClose,
   children,
+  footer,
 }: {
   visible: boolean;
   title: string;
   onClose: () => void;
   children: React.ReactNode;
+  /** Sticky action area pinned below the scrollable body (e.g. Save). */
+  footer?: React.ReactNode;
 }) {
   const styles = useThemedStyles(createStyles);
   return (
@@ -124,6 +127,7 @@ export function BottomSheet({
           >
             {children}
           </ScrollView>
+          {footer ? <View style={styles.sheetFooter}>{footer}</View> : null}
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -186,4 +190,12 @@ const createStyles = (colors: ThemeColors) =>
     },
     sheetTitle: { ...typography.heading, color: colors.text, flex: 1 },
     sheetBody: { padding: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxl },
+    sheetFooter: {
+      paddingHorizontal: spacing.lg,
+      paddingTop: spacing.sm,
+      paddingBottom: spacing.lg,
+      borderTopWidth: 1,
+      borderTopColor: colors.border,
+      backgroundColor: colors.surface,
+    },
   });

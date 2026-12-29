@@ -29,6 +29,19 @@ export interface CreateTransactionInput {
   visibility?: Visibility;
 }
 
+export interface UpdateTransactionInput {
+  id: string;
+  account_id: string;
+  category_id: string;
+  type: TransactionType;
+  amount: number;
+  occurred_at: string;
+  title: string;
+  notes?: string | null;
+  trip_tag?: string | null;
+  visibility?: Visibility;
+}
+
 export interface CreateRenewalInput {
   title: string;
   category_id: string;
@@ -97,7 +110,11 @@ export interface KhazanixRepository {
   createAccount(input: CreateAccountInput): Promise<Account>;
 
   createTransaction(input: CreateTransactionInput): Promise<Transaction>;
+  /** Edit preserving id/household_id/created_by; refreshes updated_at. */
+  updateTransaction(input: UpdateTransactionInput): Promise<Transaction>;
   softDeleteTransaction(id: string): Promise<void>;
+  /** Undo a soft delete (is_deleted back to 0, updated_at refreshed). */
+  restoreTransaction(id: string): Promise<void>;
 
   createRenewal(input: CreateRenewalInput): Promise<RecurringRenewal>;
   markRenewalPaid(options: MarkRenewalPaidOptions): Promise<void>;

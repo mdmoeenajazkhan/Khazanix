@@ -160,19 +160,30 @@ export function advanceRenewalDueDate(
   return `${targetYear}-${String(targetMonthIndex + 1).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
 }
 
+/** Active (non-deleted) records, no scope/visibility filtering. Catalog lists only. */
+export function activeRecords<T extends SyncMetadata>(records: T[]): T[] {
+  return records.filter((record) => record.is_deleted === 0);
+}
+
 /**
- * Filters active (non-deleted) records by household scope ('combined' | 'me' | 'spouse').
+ * D2 privacy contract (DESIGN.md §5.10): a private record is visible ONLY in
+ * its owner's own scope. Combined is neither member's scope, so both members'
+ * private records are hidden there; the other member's scope hides them too.
+ */
+export function isVisibleInScope(record: SyncMetadata, scope: FilterScope): boolean {
+  if (record.is_deleted === 1) return false;
+  if (record.visibility === 'private') return scope === record.created_by;
+  if (scope === 'combined') return true;
+  return record.created_by === scope;
+}
+
+/**
+ * Filters active records by household scope, enforcing D2 private hiding.
+ * Every list and aggregate surface must go through this (or a helper built
+ * on it) so private entries cannot leak via totals, search, or balances.
  */
 export function filterByScope<T extends SyncMetadata>(records: T[], scope: FilterScope): T[] {
-  return records.filter((record) => {
-    if (record.is_deleted === 1) {
-      return false;
-    }
-    if (scope === 'combined') {
-      return true;
-    }
-    return record.created_by === scope;
-  });
+  return records.filter((record) => isVisibleInScope(record, scope));
 }
 
 /**
@@ -397,15 +408,20 @@ export interface AccountBalance {
 }
 
 /**
- * Per-account balances reconciled from the full active ledger (household-wide,
- * not period- or scope-filtered, so the figure always reconciles).
+ * Per-account balances from the full ledger visible in `scope` (all-time,
+ * not period-filtered). In Combined that is shared entries only; in a
+ * member's scope it is that member's entries incl. their private ones.
  * Credit-card spend drives the balance negative; that is shown as amount owed.
  */
 export function computeAccountBalances(
   accounts: Account[],
-  transactions: Transaction[]
+  transactions: Transaction[],
+  scope: FilterScope = 'combined'
 ): AccountBalance[] {
-  const activeTx = transactions.filter((tx) => tx.is_deleted === 0);
+  // Same visibility filter as the lists: private entries never move a
+  // balance shown outside the owner's scope (D2). Opening balance is shared
+  // account setup, so it is always included.
+  const activeTx = filterByScope(transactions, scope);
   return accounts
     .filter((account) => account.is_deleted === 0)
     .map((account) => {
@@ -518,10 +534,11 @@ export function dueNextRenewals(
 /** Count of overdue renewals (for the tab badge; household-wide). */
 export function overdueRenewalCount(
   renewals: RecurringRenewal[],
-  referenceDate: Date = new Date()
+  referenceDate: Date = new Date(),
+  scope: FilterScope = 'combined'
 ): number {
-  return renewals.filter(
-    (r) => r.is_deleted === 0 && daysUntilDate(r.next_due_date, referenceDate) < 0
+  return filterByScope(renewals, scope).filter(
+    (r) => daysUntilDate(r.next_due_date, referenceDate) < 0
   ).length;
 }
 
@@ -535,4 +552,186 @@ export function recentTransactions(
     .slice()
     .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at) || b.updated_at.localeCompare(a.updated_at))
     .slice(0, limit);
+}
+
+/* ------------------------------------------------------------------ */
+/* UI-3: capture helpers, ledger grouping/filters, edit metadata       */
+/* ------------------------------------------------------------------ */
+
+/** Title for a saved entry: the typed title, else the category name. */
+export function resolveTransactionTitle(title: string, categoryName: string): string {
+  return title.trim() || categoryName;
+}
+
+/**
+ * Category ids ordered for Quick Add: most-used first (frequency, then
+ * recency), restricted to the entry type. Only categories visible in the
+ * member's own scope count, so private habits do not leak across members.
+ */
+export function recentFrequentCategoryIds(
+  transactions: Transaction[],
+  categories: Category[],
+  type: 'income' | 'expense',
+  member: 'me' | 'spouse',
+  limit = 8
+): string[] {
+  const kindById = new Map(categories.map((c) => [c.id, c.kind]));
+  const stats = new Map<string, { count: number; latest: string }>();
+  for (const tx of filterByScope(transactions, member)) {
+    if (tx.type !== type || kindById.get(tx.category_id) !== type) continue;
+    const existing = stats.get(tx.category_id);
+    if (existing) {
+      existing.count += 1;
+      if (tx.occurred_at > existing.latest) existing.latest = tx.occurred_at;
+    } else {
+      stats.set(tx.category_id, { count: 1, latest: tx.occurred_at });
+    }
+  }
+  return [...stats.entries()]
+    .sort((a, b) => b[1].count - a[1].count || b[1].latest.localeCompare(a[1].latest))
+    .slice(0, limit)
+    .map(([id]) => id);
+}
+
+/** Recent distinct titles for description suggestions, newest first. */
+export function recentTitleSuggestions(
+  transactions: Transaction[],
+  member: 'me' | 'spouse',
+  query = '',
+  limit = 5
+): string[] {
+  const q = query.trim().toLowerCase();
+  const seen = new Set<string>();
+  const titles: string[] = [];
+  const sorted = filterByScope(transactions, member)
+    .slice()
+    .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at) || b.updated_at.localeCompare(a.updated_at));
+  for (const tx of sorted) {
+    const title = tx.title.trim();
+    const key = title.toLowerCase();
+    if (!title || seen.has(key)) continue;
+    if (q && !key.includes(q)) continue;
+    seen.add(key);
+    titles.push(title);
+    if (titles.length >= limit) break;
+  }
+  return titles;
+}
+
+export interface LedgerFilters {
+  search?: string;
+  type?: 'all' | 'income' | 'expense';
+  tripTag?: string | null;
+  /** Root or leaf category id; matches the category and its children. */
+  categoryId?: string | null;
+  accountId?: string | null;
+}
+
+/** Ledger search + filter combination over already scope-filtered rows. */
+export function filterLedgerTransactions(
+  transactions: Transaction[],
+  categories: Category[],
+  accounts: Account[],
+  filters: LedgerFilters
+): Transaction[] {
+  const categoryMap = new Map(categories.map((c) => [c.id, c]));
+  const accountMap = new Map(accounts.map((a) => [a.id, a]));
+  const q = (filters.search ?? '').trim().toLowerCase();
+  return transactions.filter((tx) => {
+    if (filters.type && filters.type !== 'all' && tx.type !== filters.type) return false;
+    if (filters.tripTag && tx.trip_tag !== filters.tripTag) return false;
+    if (filters.accountId && tx.account_id !== filters.accountId) return false;
+    if (filters.categoryId) {
+      const root = getRootCategory(tx.category_id, categoryMap);
+      if (tx.category_id !== filters.categoryId && root?.id !== filters.categoryId) return false;
+    }
+    if (!q) return true;
+    return (
+      tx.title.toLowerCase().includes(q) ||
+      getCategoryDisplayName(tx.category_id, categoryMap).toLowerCase().includes(q) ||
+      (accountMap.get(tx.account_id)?.name ?? '').toLowerCase().includes(q) ||
+      (tx.trip_tag?.toLowerCase().includes(q) ?? false) ||
+      (tx.notes?.toLowerCase().includes(q) ?? false)
+    );
+  });
+}
+
+/** "Today" / "Yesterday" / "28 Dec 2026" for a ledger day group. */
+export function ledgerDayLabel(isoDate: string, referenceDate: Date = new Date()): string {
+  const diff = daysUntilDate(isoDate, referenceDate);
+  if (diff === 0) return 'Today';
+  if (diff === -1) return 'Yesterday';
+  return formatShortDate(isoDate);
+}
+
+export interface LedgerDayGroup {
+  date: string;
+  label: string;
+  /** Signed net for the day: income − expense. */
+  net: number;
+  transactions: Transaction[];
+}
+
+/** Groups ledger rows by day, newest day first, rows newest first in a day. */
+export function groupTransactionsByDate(
+  transactions: Transaction[],
+  referenceDate: Date = new Date()
+): LedgerDayGroup[] {
+  const byDate = new Map<string, Transaction[]>();
+  for (const tx of transactions) {
+    const list = byDate.get(tx.occurred_at);
+    if (list) list.push(tx);
+    else byDate.set(tx.occurred_at, [tx]);
+  }
+  return [...byDate.entries()]
+    .sort((a, b) => b[0].localeCompare(a[0]))
+    .map(([date, rows]) => ({
+      date,
+      label: ledgerDayLabel(date, referenceDate),
+      net: rows.reduce((sum, tx) => sum + (tx.type === 'income' ? tx.amount : -tx.amount), 0),
+      transactions: rows
+        .slice()
+        .sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
+    }));
+}
+
+export interface TransactionEditFields {
+  account_id: string;
+  category_id: string;
+  type: Transaction['type'];
+  amount: number;
+  occurred_at: string;
+  title: string;
+  notes: string | null;
+  trip_tag: string | null;
+  visibility: Transaction['visibility'];
+}
+
+/**
+ * Applies an edit preserving sync identity: id, household_id, created_by,
+ * is_deleted, renewal link and sample flag never change; updated_at refreshes.
+ */
+export function applyTransactionUpdate(
+  existing: Transaction,
+  fields: TransactionEditFields,
+  updatedAt: string
+): Transaction {
+  return {
+    ...existing,
+    account_id: fields.account_id,
+    category_id: fields.category_id,
+    type: fields.type,
+    amount: Math.abs(fields.amount),
+    occurred_at: fields.occurred_at,
+    title: fields.title.trim(),
+    notes: fields.notes?.trim() || null,
+    trip_tag: fields.trip_tag?.trim() || null,
+    visibility: fields.visibility,
+    updated_at: updatedAt,
+  };
+}
+
+/** Undo of a soft delete: same record, active again, updated_at refreshed. */
+export function applyTransactionRestore(existing: Transaction, updatedAt: string): Transaction {
+  return { ...existing, is_deleted: 0, updated_at: updatedAt };
 }

@@ -9,7 +9,11 @@ import {
   type RecurringRenewal,
   type Transaction,
 } from '../types/domain';
-import { advanceRenewalDueDate } from '../utils/finance';
+import {
+  advanceRenewalDueDate,
+  applyTransactionRestore,
+  applyTransactionUpdate,
+} from '../utils/finance';
 import { normalizeThemePreference } from '../utils/themePreference';
 import { generateId } from '../utils/id';
 import { createSyncMetadata, mergeRecordsLww, nowIsoUtc } from '../utils/sync';
@@ -20,8 +24,9 @@ import type {
   CreateTransactionInput,
   KhazanixRepository,
   MarkRenewalPaidOptions,
+  UpdateTransactionInput,
 } from './repository';
-import { BASE_IDS, buildBaseCatalog, buildSampleData } from './seedData';
+import { BASE_IDS, buildBaseCatalog, buildSampleData, mergeBaseCategories } from './seedData';
 
 const SNAPSHOT_STORAGE_KEY = 'khazanix.web.snapshot.v1';
 const PREFS_STORAGE_KEY = 'khazanix.web.prefs.v1';
@@ -69,6 +74,12 @@ export class WebKhazanixRepository implements KhazanixRepository {
     if (raw) {
       try {
         this.snapshot = JSON.parse(raw) as DatabaseSnapshot;
+        // Catalog additions reach existing installs, idempotently (UI-3).
+        const merged = mergeBaseCategories(this.snapshot.categories);
+        if (merged !== this.snapshot.categories) {
+          this.snapshot.categories = merged;
+          this.persist();
+        }
         return this.snapshot;
       } catch {
         // Fall through to clean initialization
@@ -204,12 +215,46 @@ export class WebKhazanixRepository implements KhazanixRepository {
     return record;
   }
 
+  async updateTransaction(input: UpdateTransactionInput): Promise<Transaction> {
+    const snap = this.ensureSnapshot();
+    const index = snap.transactions.findIndex((t) => t.id === input.id);
+    if (index < 0) throw new Error('Entry not found.');
+    const existing = snap.transactions[index];
+    const updated = applyTransactionUpdate(
+      existing,
+      {
+        account_id: input.account_id,
+        category_id: input.category_id,
+        type: input.type,
+        amount: input.amount,
+        occurred_at: input.occurred_at,
+        title: input.title,
+        notes: input.notes ?? null,
+        trip_tag: input.trip_tag ?? null,
+        visibility: input.visibility ?? existing.visibility,
+      },
+      nowIsoUtc()
+    );
+    snap.transactions[index] = updated;
+    this.persist();
+    await this.updatePreferences({ last_used_account_id: updated.account_id });
+    return updated;
+  }
+
   async softDeleteTransaction(id: string): Promise<void> {
     const snap = this.ensureSnapshot();
     const target = snap.transactions.find((t) => t.id === id);
     if (!target) return;
     target.is_deleted = 1;
     target.updated_at = nowIsoUtc();
+    this.persist();
+  }
+
+  async restoreTransaction(id: string): Promise<void> {
+    const snap = this.ensureSnapshot();
+    const index = snap.transactions.findIndex((t) => t.id === id);
+    if (index < 0) return;
+    snap.transactions[index] = applyTransactionRestore(snap.transactions[index], nowIsoUtc());
     this.persist();
   }
 

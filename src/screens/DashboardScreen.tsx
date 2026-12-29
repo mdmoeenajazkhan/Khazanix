@@ -88,9 +88,13 @@ export function DashboardScreen({ onOpenSettings, onQuickAdd, onOpenLedgerCatego
     [transactions, renewals, categories, scope, range]
   );
   const balances = useMemo(
-    () => computeAccountBalances(accounts, transactions),
-    [accounts, transactions]
+    () => computeAccountBalances(accounts, transactions, scope),
+    [accounts, transactions, scope]
   );
+  const balancesSubtitle =
+    scope === 'combined'
+      ? 'Shared entries only — private entries stay in each member’s own view'
+      : 'From entries in this view, including private ones';
   const insight = useMemo(
     () => computeHomeInsight(transactions, categories, scope, range),
     [transactions, categories, scope, range]
@@ -221,7 +225,7 @@ export function DashboardScreen({ onOpenSettings, onQuickAdd, onOpenLedgerCatego
         )}
       </Card>
 
-      <SectionHeader title="Accounts" subtitle="Balances from your full ledger" />
+      <SectionHeader title="Accounts" subtitle={balancesSubtitle} />
       {balances.length === 0 ? (
         <EmptyState
           title="No accounts yet"

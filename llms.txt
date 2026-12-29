@@ -8,7 +8,7 @@
 - [CHANGELOG.md](CHANGELOG.md): Version history starting at `0.1.0`.
 
 ## Architecture & Product Docs
-- [docs/DESIGN.md](docs/DESIGN.md): Senior UI/UX review findings (P0–P2), target design system (warm-ledger theme, components, plain language), screen-by-screen target experience, and phased UI plan UI-1 → UI-4 (UI-1 design system + UI-2 navigation/Home implemented; D1/D3/D5 decided, D2/D4 open).
+- [docs/DESIGN.md](docs/DESIGN.md): Senior UI/UX review findings (P0–P2), target design system (warm-ledger theme, components, plain language), screen-by-screen target experience, and phased UI plan UI-1 → UI-4 (UI-1 design system + UI-2 navigation/Home + UI-3 capture/Ledger implemented; D1/D2/D3/D5 decided, D4 open).
 - [docs/PRD.md](docs/PRD.md): Personas, MVP vs Phase 2/3 scope, and acceptance criteria.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): Local-first `expo-sqlite` design, sync metadata, LWW conflict resolution, and Supabase migration path.
 - [docs/SCHEMA.md](docs/SCHEMA.md): Logical schema for all 7 domain tables and PostgreSQL parity notes.

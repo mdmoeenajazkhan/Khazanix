@@ -21,7 +21,7 @@ import {
 } from '../services/attachmentService';
 import type { Attachment, AttachmentType, LinkedEntityType } from '../types/domain';
 import { confirmAction, showMessage } from '../utils/alerts';
-import { formatShortDate } from '../utils/finance';
+import { filterByScope, formatShortDate } from '../utils/finance';
 
 const FILTER_TYPES: ('all' | AttachmentType)[] = ['all', 'policy', 'receipt', 'invoice', 'note'];
 
@@ -48,9 +48,10 @@ export function VaultScreen({
   onAddRequestHandled?: () => void;
 }) {
   const {
-    attachments,
-    transactions,
-    renewals,
+    attachments: allAttachments,
+    transactions: allTransactions,
+    renewals: allRenewals,
+    scope,
     prefs,
     createAttachment,
     deleteAttachment,
@@ -72,6 +73,12 @@ export function VaultScreen({
   const [pickedFile, setPickedFile] = useState<PickedLocalAsset | null>(null);
   const [submitted, setSubmitted] = useState(false);
 
+  // D2: private items only in the owner's own scope. Vault has no scope
+  // toggle of its own, so it follows the scope chosen on Home/Ledger;
+  // Combined therefore hides both members' private items.
+  const attachments = useMemo(() => filterByScope(allAttachments, scope), [allAttachments, scope]);
+  const transactions = useMemo(() => filterByScope(allTransactions, scope), [allTransactions, scope]);
+  const renewals = useMemo(() => filterByScope(allRenewals, scope), [allRenewals, scope]);
   const txMap = useMemo(() => new Map(transactions.map((t) => [t.id, t])), [transactions]);
   const renewalMap = useMemo(() => new Map(renewals.map((r) => [r.id, r])), [renewals]);
   const filtered = useMemo(

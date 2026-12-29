@@ -119,7 +119,7 @@ function CentrePlusTabBar({
 }
 
 function AppShell() {
-  const { loading, error, prefs, household, members, renewals } = useAppData();
+  const { loading, error, prefs, household, members, renewals, scope } = useAppData();
   const { colors, scheme } = useTheme();
   const styles = useThemedStyles(createStyles);
   const [hasUnlockedThisSession, setHasUnlockedThisSession] = useState(false);
@@ -134,7 +134,7 @@ function AppShell() {
   const navigationRef = useRef<{ navigate: (name: string) => void } | null>(null);
 
   const isLocked = !loading && prefs.biometric_lock_enabled && !hasUnlockedThisSession;
-  const overdueCount = useMemo(() => overdueRenewalCount(renewals), [renewals]);
+  const overdueCount = useMemo(() => overdueRenewalCount(renewals, new Date(), scope), [renewals, scope]);
 
   useEffect(() => {
     if (!isLocked || promptedRef.current) return;
