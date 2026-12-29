@@ -21,3 +21,4 @@
 - [.agent/skills/supabase-rls-sync/SKILL.md](.agent/skills/supabase-rls-sync/SKILL.md): Delta sync, offline queue, LWW merges, and RLS policy design.
 - [.agent/skills/expo-ui-screen/SKILL.md](.agent/skills/expo-ui-screen/SKILL.md): Cross-platform iOS/Android Expo screen conventions and INR UX.
 - [.agent/skills/qa-verify/SKILL.md](.agent/skills/qa-verify/SKILL.md): Typecheck, lint, test, `expo-doctor`, cross-platform, and secret-leak checklist.
+- `wrangler.jsonc` + `.github/dependabot.yml`: Cloudflare Workers static-assets deploy for the Expo web/PWA export (build `npm run build:web`, deploy `npx wrangler deploy`) and grouped weekly Dependabot updates. GitHub Actions CI/CodeQL activate once workflow files land on main.
