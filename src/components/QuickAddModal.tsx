@@ -17,6 +17,7 @@ import {
   todayIsoDate,
 } from '../utils/finance';
 import { dateInputError, formatAmountInput, parseAmountInput } from '../utils/input';
+import { applyCategoryRule, learnCategoryRule, parseBankMessage } from '../utils/capture';
 import { Button } from './Button';
 import { Chip, SegmentedControl } from './Chip';
 import { AmountField, DateField, TextField } from './Fields';
@@ -44,7 +45,7 @@ function QuickAddForm({ onClose, editing }: { onClose: () => void; editing: Tran
   const {
     accounts, categories, transactions, prefs, scope, members, activeMember,
     canWriteActive, getMemberLabel, currencySymbol,
-    createTransaction, updateTransaction, deleteTransaction,
+    createTransaction, updateTransaction, deleteTransaction, updatePreferences,
   } = useAppData();
   const { colors } = useTheme();
   const { showToast } = useToast();
@@ -73,6 +74,10 @@ function QuickAddForm({ onClose, editing }: { onClose: () => void; editing: Tran
   const [occurredAt, setOccurredAt] = useState(editing?.occurred_at ?? todayIsoDate());
   const [tripTag, setTripTag] = useState(editing?.trip_tag ?? '');
   const [notes, setNotes] = useState(editing?.notes ?? '');
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteText, setPasteText] = useState('');
+  const [pasteHint, setPasteHint] = useState<string | null>(null);
+  const [fromPaste, setFromPaste] = useState(false);
   const [moreOpen, setMoreOpen] = useState(
     Boolean(editing && (editing.trip_tag || editing.notes || editing.occurred_at !== todayIsoDate()))
   );
@@ -162,6 +167,36 @@ function QuickAddForm({ onClose, editing }: { onClose: () => void; editing: Tran
     );
   };
 
+
+  const handlePasteFill = () => {
+    const parsed = parseBankMessage(pasteText);
+    if (!parsed) {
+      setPasteHint(
+        'Could not read that message. Paste a bank/UPI debit or credit alert, or fill the entry in manually below.'
+      );
+      return;
+    }
+    setType(parsed.type);
+    setAmount(formatAmountInput(String(parsed.amount)));
+    setTitle(parsed.title);
+    if (parsed.occurred_at) setOccurredAt(parsed.occurred_at);
+    const matchedAccount = parsed.account_last4
+      ? accounts.find((a) => a.last4 === parsed.account_last4)
+      : undefined;
+    if (matchedAccount) setAccountId(matchedAccount.id);
+    const ruledCategory = applyCategoryRule(
+      parsed.title,
+      prefs.category_rules ?? [],
+      categories,
+      parsed.type
+    );
+    if (ruledCategory) setSelectedCategoryId(ruledCategory);
+    setFromPaste(true);
+    setPasteHint(
+      `Filled from your message${matchedAccount ? ` · account ${matchedAccount.name}` : ''}. Check the details, pick a category if needed, then Save.`
+    );
+  };
+
   const handleSave = async () => {
     setSubmitted(true);
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || !accountId || !categoryId || dateInputError(occurredAt)) {
@@ -195,6 +230,11 @@ function QuickAddForm({ onClose, editing }: { onClose: () => void; editing: Tran
           trip_tag: tripTag.trim() || null, notes: notes.trim() || null,
           created_by: memberId, visibility,
         });
+        if (fromPaste) {
+          await updatePreferences({
+            category_rules: learnCategoryRule(prefs.category_rules ?? [], finalTitle, categoryId),
+          });
+        }
         onClose();
         showToast({
           message: `${type === 'income' ? 'Income' : 'Expense'} saved.`, actionLabel: 'Undo',
@@ -231,6 +271,41 @@ function QuickAddForm({ onClose, editing }: { onClose: () => void; editing: Tran
         onChange={(next) => { setType(next); setSelectedCategoryId(null); setExpandedRootId(null); }}
         options={[{ key: 'expense', label: 'Expense' }, { key: 'income', label: 'Income' }]}
       />
+      {!editing ? (
+        <>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Paste bank or UPI message"
+            accessibilityState={{ expanded: pasteOpen }}
+            onPress={() => setPasteOpen(!pasteOpen)}
+            style={({ pressed }) => [styles.moreToggle, pressed && styles.pressed]}
+          >
+            <Text style={styles.moreLabel}>Paste bank/UPI message</Text>
+            <Ionicons name={pasteOpen ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textSecondary} />
+          </Pressable>
+          {pasteOpen ? (
+            <>
+              <TextField
+                label="Bank or UPI message"
+                value={pasteText}
+                onChangeText={setPasteText}
+                placeholder="Paste the debit/credit message here…"
+                hint="Read on this device only. Khazanix never reads your SMS inbox."
+                multiline
+                autoCapitalize="none"
+              />
+              <Button
+                label="Fill from message"
+                variant="secondary"
+                disabled={!pasteText.trim()}
+                accessibilityLabel="Fill entry from pasted message"
+                onPress={handlePasteFill}
+              />
+              {pasteHint ? <Text style={styles.selectedHint}>{pasteHint}</Text> : null}
+            </>
+          ) : null}
+        </>
+      ) : null}
       <AmountField label="Amount" value={amount} onChangeText={setAmount}
         currencySymbol={currencySymbol} error={amountError} autoFocus={!editing} large />
 

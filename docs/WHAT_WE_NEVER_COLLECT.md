@@ -4,7 +4,7 @@ Plain-language privacy promise for Khazanix, the local-first household finance a
 
 ## Never collected
 - **No account required.** Khazanix works fully offline on your device. There is no sign-up, email, or phone number to start.
-- **No SMS inbox access.** Khazanix never asks to read your messages. Bank/UPI alerts stay in your messaging app.
+- **No SMS inbox access.** Khazanix never asks to read your messages. Bank/UPI alerts stay in your messaging app. If you paste one message into Quick Add yourself, it is read on this device only to pre-fill that entry; OTP and failed-transaction messages are refused.
 - **No bank, card, UPI, email, or broker login.** Khazanix never asks for those credentials and never scrapes those accounts.
 - **No ads, no ad trackers, no analytics SDKs** selling or profiling your spending.
 - **No loan, mutual-fund, insurance, or credit-card offers.** Khazanix has no lending or investing funnel and gives no financial advice.
@@ -17,6 +17,7 @@ Plain-language privacy promise for Khazanix, the local-first household finance a
 
 ## What leaves the device, only when you choose
 - A backup or CSV file you export and share yourself.
+- CSV files you pick for import are read on this device only; imported rows follow the same private/shared rules as manual entries.
 - A vault document you open/share through the system share sheet.
 - Nothing else in the current app. Future optional sync/invites (issues #23, `INVITES_PLAN.md` M2/M3) must be opt-in, keep local-only mode first-class, and update this page before release.
 

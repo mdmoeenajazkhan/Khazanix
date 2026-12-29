@@ -67,6 +67,7 @@ const DEFAULT_PREFS: DevicePreferences = {
   has_initialized_seed: false,
   has_completed_onboarding: false,
   theme_preference: 'system',
+  category_rules: [],
 };
 
 function readStorage(key: string): string | null {

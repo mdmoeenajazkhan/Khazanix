@@ -111,3 +111,26 @@ export async function pickAndParseJsonBackup(): Promise<BackupPayload | null> {
 
   return validateBackupPayload(parsed);
 }
+
+/** Pick a CSV file (bank statement / Money Manager / Ivy) and return its text. */
+export async function pickCsvText(): Promise<{ fileName: string; text: string } | null> {
+  const result = await DocumentPicker.getDocumentAsync({
+    type: ['text/csv', 'text/comma-separated-values', 'text/plain', '*/*'],
+    copyToCacheDirectory: true,
+    multiple: false,
+  });
+  if (result.canceled || !result.assets?.[0]) return null;
+  const asset = result.assets[0];
+  let text: string;
+  if (Platform.OS === 'web') {
+    if (asset.file) {
+      text = await asset.file.text();
+    } else {
+      const response = await fetch(asset.uri);
+      text = await response.text();
+    }
+  } else {
+    text = await new File(asset.uri).text();
+  }
+  return { fileName: asset.name ?? 'import.csv', text };
+}
