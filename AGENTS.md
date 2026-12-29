@@ -17,7 +17,7 @@ npm run export:web        # Verify optional Expo Web / PWA static bundle
 ## Folder Map
 - `App.tsx` — Root shell: `SafeAreaProvider`, `AppDataProvider`, biometric lock gate, 5-tab navigator.
 - `src/types/domain.ts` — Shared TypeScript domain interfaces & `SyncMetadata` contract.
-- `src/constants/theme.ts` — High-contrast dark theme palette, spacing, radii, typography.
+- `src/constants/theme.ts` — Warm-ledger light/dark design tokens (gold/emerald, WCAG AA), spacing, radii, typography. Theme choice is a device preference via `src/context/ThemeContext.tsx`; screens use `useTheme()`/`useThemedStyles()`, never static colours.
 - `src/utils/id.ts` — Client-side UUID generator (`expo-crypto`).
 - `src/utils/finance.ts` — Pure currency (`₹` / `en-IN`), sinking-fund math, date advancement, dashboard rollups.
 - `src/utils/sync.ts` — LWW conflict resolution, delta sync filters, RFC 4180 CSV & JSON backup validator.
@@ -28,7 +28,7 @@ npm run export:web        # Verify optional Expo Web / PWA static bundle
 - `src/db/webRepository.ts` — Expo Web/PWA `localStorage` fallback (selected via `src/db/index.web.ts`).
 - `src/services/` — Cross-platform backup (`expo-file-system` + `expo-sharing`), biometrics (`expo-local-authentication`), vault attachments (`expo-image-picker` + `expo-document-picker`), and env-only Supabase readiness checker.
 - `src/context/AppDataContext.tsx` — Reactive state store + household scope toggle (`combined` | `me` | `spouse`).
-- `src/components/` — `ScopeToggle`, `QuickAddModal`, `UiPrimitives`.
+- `src/components/` — Design-system library (`Screen`/`AppHeader`/`BottomSheet`, `Button`, `Chip`/`SegmentedControl`, `Fields`, `ListRow`/`MoneyText`/`Avatar`, `Toast`, `UiPrimitives`) plus `ScopeToggle`, `QuickAddModal`. Screens compose these; no screen-local chip/input/button/sheet styles.
 - `src/screens/` — `DashboardScreen`, `TransactionsScreen`, `RenewalsScreen`, `VaultScreen`, `SettingsScreen`.
 - `supabase/migrations/001_init.sql` — Draft PostgreSQL schema + Row-Level Security (RLS) policies for Phase 2/3.
 - `docs/` — Product, architecture, schema, security, and ADR documentation.
@@ -50,7 +50,7 @@ npm run export:web        # Verify optional Expo Web / PWA static bundle
 ## Agent Skills (`.agent/skills/`)
 - [`sqlite-schema-migration`](.agent/skills/sqlite-schema-migration/SKILL.md) — Safe local SQLite schema changes + parity with `docs/SCHEMA.md` and `supabase/migrations/`.
 - [`supabase-rls-sync`](.agent/skills/supabase-rls-sync/SKILL.md) — Delta sync (`updated_at > last_synced_at`), LWW conflict resolution, and RLS policy authoring.
-- [`expo-ui-screen`](.agent/skills/expo-ui-screen/SKILL.md) — Cross-platform iOS/Android screen conventions, dark UI tokens, INR formatting, and `+ Quick Add` UX.
+- [`expo-ui-screen`](.agent/skills/expo-ui-screen/SKILL.md) — Cross-platform iOS/Android screen conventions, warm-ledger UI tokens, INR formatting, and `+ Quick Add` UX.
 - [`qa-verify`](.agent/skills/qa-verify/SKILL.md) — Pre-commit checks: typecheck, lint, tests, `expo-doctor`, cross-platform audit, and secret leak scan.
 
 ## Further Reading

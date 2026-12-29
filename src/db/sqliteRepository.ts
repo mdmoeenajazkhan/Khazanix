@@ -16,6 +16,7 @@ import {
   type Transaction,
 } from '../types/domain';
 import { advanceRenewalDueDate } from '../utils/finance';
+import { normalizeThemePreference } from '../utils/themePreference';
 import { generateId } from '../utils/id';
 import { createSyncMetadata, nowIsoUtc, resolveLastWriteWins } from '../utils/sync';
 import type {
@@ -37,6 +38,7 @@ const DEFAULT_PREFS: DevicePreferences = {
   active_member_key: 'me',
   biometric_lock_enabled: false,
   has_initialized_seed: false,
+  theme_preference: 'system',
 };
 
 export class SqliteKhazanixRepository implements KhazanixRepository {
@@ -236,7 +238,7 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
       const raw = await Storage.getItemAsync(PREFS_KEY);
       if (!raw) return { ...DEFAULT_PREFS };
       const parsed = JSON.parse(raw) as Partial<DevicePreferences>;
-      return { ...DEFAULT_PREFS, ...parsed };
+      return { ...DEFAULT_PREFS, ...parsed, theme_preference: normalizeThemePreference(parsed.theme_preference) };
     } catch {
       return { ...DEFAULT_PREFS };
     }

@@ -74,7 +74,7 @@ export const MIGRATIONS: Migration[] = [
         parent_id TEXT,
         kind TEXT NOT NULL CHECK (kind IN ('income', 'expense')),
         icon TEXT NOT NULL DEFAULT 'pricetag-outline',
-        color TEXT NOT NULL DEFAULT '#38BDF8',
+        color TEXT NOT NULL DEFAULT '#C98A1B',
         is_sample INTEGER NOT NULL DEFAULT 0 CHECK (is_sample IN (0, 1)),
         FOREIGN KEY (household_id) REFERENCES households(id) ON DELETE CASCADE,
         FOREIGN KEY (parent_id) REFERENCES categories(id) ON DELETE SET NULL

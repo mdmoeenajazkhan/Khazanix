@@ -1,7 +1,9 @@
 {
   "extends": "../tsconfig.json",
   "compilerOptions": {
-    "types": ["node"],
+    "types": [
+      "node"
+    ],
     "noEmit": true
   },
   "include": [
@@ -9,7 +11,10 @@
     "../src/types/**/*.ts",
     "../src/utils/finance.ts",
     "../src/utils/sync.ts",
-    "../src/db/seedData.ts"
+    "../src/db/seedData.ts",
+    "../src/constants/theme.ts",
+    "../src/utils/input.ts",
+    "../src/utils/themePreference.ts"
   ],
   "exclude": []
 }

@@ -40,6 +40,7 @@ const DEFAULT_PREFS: DevicePreferences = {
   active_member_key: 'me',
   biometric_lock_enabled: false,
   has_initialized_seed: false,
+  theme_preference: 'system',
 };
 
 interface AppDataContextValue {

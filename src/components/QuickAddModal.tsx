@@ -1,21 +1,18 @@
 import { useMemo, useState } from 'react';
-import {
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { ScrollView, StyleSheet, Text } from 'react-native';
 
-import { theme } from '../constants/theme';
+import { spacing, typography, type ThemeColors } from '../constants/theme';
 import { useAppData } from '../context/AppDataContext';
+import { useThemedStyles } from '../context/ThemeContext';
 import type { MemberKey, TransactionType, Visibility } from '../types/domain';
 import { showMessage } from '../utils/alerts';
 import { getCategoryDisplayName, todayIsoDate } from '../utils/finance';
+import { dateInputError, parseAmountInput } from '../utils/input';
+import { Button } from './Button';
+import { Chip, SegmentedControl } from './Chip';
+import { AmountField, DateField, TextField } from './Fields';
+import { BottomSheet } from './Screen';
+import { useToast } from './Toast';
 
 interface QuickAddModalProps {
   visible: boolean;
@@ -37,6 +34,8 @@ function QuickAddForm({ onClose }: { onClose: () => void }) {
     currencySymbol,
     createTransaction,
   } = useAppData();
+  const { showToast } = useToast();
+  const styles = useThemedStyles(createStyles);
 
   const defaultAccountId =
     accounts.find((a) => a.id === prefs.last_used_account_id)?.id ?? accounts[0]?.id ?? '';
@@ -52,9 +51,9 @@ function QuickAddForm({ onClose }: { onClose: () => void }) {
   const [memberKey, setMemberKey] = useState<MemberKey>(prefs.active_member_key);
   const [visibility, setVisibility] = useState<Visibility>('shared');
   const [saving, setSaving] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
 
   const categoryMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
-
   const selectableCategories = useMemo(() => {
     const filtered = categories.filter((c) => c.kind === type);
     const leaves = filtered.filter((c) => c.parent_id !== null);
@@ -78,25 +77,27 @@ function QuickAddForm({ onClose }: { onClose: () => void }) {
     return Array.from(set).slice(0, 6);
   }, [transactions]);
 
-  const handleSave = async () => {
-    const parsedAmount = Number(amount.replace(/,/g, '').trim());
-    if (!title.trim()) {
-      showMessage('Missing title', 'Please enter a short description for this entry.');
-      return;
-    }
-    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-      showMessage('Invalid amount', 'Please enter an amount greater than 0.');
-      return;
-    }
-    if (!accountId || !categoryId) {
-      showMessage('Missing selection', 'Please select both an account and category.');
-      return;
-    }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(occurredAt.trim())) {
-      showMessage('Invalid date', 'Please use YYYY-MM-DD format (e.g., 2026-12-28).');
-      return;
-    }
+  const parsedAmount = parseAmountInput(amount);
+  const titleError = submitted && !title.trim() ? 'Enter a short description.' : null;
+  const amountError =
+    submitted && (!Number.isFinite(parsedAmount) || parsedAmount <= 0)
+      ? 'Enter an amount greater than 0.'
+      : null;
+  const selectionError =
+    submitted && (!accountId || !categoryId) ? 'Select both an account and a category.' : null;
 
+  const handleSave = async () => {
+    setSubmitted(true);
+    if (
+      !title.trim() ||
+      !Number.isFinite(parsedAmount) ||
+      parsedAmount <= 0 ||
+      !accountId ||
+      !categoryId ||
+      dateInputError(occurredAt)
+    ) {
+      return;
+    }
     try {
       setSaving(true);
       await createTransaction({
@@ -112,6 +113,7 @@ function QuickAddForm({ onClose }: { onClose: () => void }) {
         visibility,
       });
       onClose();
+      showToast({ message: `${type === 'income' ? 'Income' : 'Expense'} saved.` });
     } catch (err) {
       showMessage('Save failed', err instanceof Error ? err.message : 'Unable to save entry.');
     } finally {
@@ -120,348 +122,111 @@ function QuickAddForm({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <Modal visible animationType="slide" transparent onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        style={styles.backdrop}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      >
-        <View style={styles.sheet}>
-          <View style={styles.header}>
-            <Text style={styles.sheetTitle}>Quick Add Transaction</Text>
-            <Pressable onPress={onClose} style={styles.closeBtn}>
-              <Text style={styles.closeText}>Close</Text>
-            </Pressable>
-          </View>
-
-          <ScrollView
-            showsVerticalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={styles.form}
-          >
-            <View style={styles.segmented}>
-              {(['expense', 'income'] as TransactionType[]).map((t) => {
-                const active = type === t;
-                return (
-                  <Pressable
-                    key={t}
-                    onPress={() => setType(t)}
-                    style={[
-                      styles.segmentBtn,
-                      active && {
-                        backgroundColor: t === 'income' ? theme.colors.income : theme.colors.expense,
-                      },
-                    ]}
-                  >
-                    <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
-                      {t === 'income' ? 'Income' : 'Expense'}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            <Text style={styles.label}>Amount ({currencySymbol})</Text>
-            <TextInput
-              style={[styles.input, styles.amountInput]}
-              value={amount}
-              onChangeText={setAmount}
-              placeholder="0"
-              placeholderTextColor={theme.colors.textMuted}
-              keyboardType="decimal-pad"
+    <BottomSheet visible title="Quick Add Transaction" onClose={onClose}>
+      <SegmentedControl<TransactionType>
+        accessibilityLabel="Entry type"
+        value={type}
+        onChange={setType}
+        options={[
+          { key: 'expense', label: 'Expense' },
+          { key: 'income', label: 'Income' },
+        ]}
+      />
+      <AmountField
+        label="Amount"
+        value={amount}
+        onChangeText={setAmount}
+        currencySymbol={currencySymbol}
+        error={amountError}
+      />
+      <TextField
+        label="Description"
+        value={title}
+        onChangeText={setTitle}
+        placeholder="e.g., Fuel refill, Groceries, Goa Flight"
+        error={titleError}
+      />
+      <Text style={styles.groupLabel}>Account (remembers last used)</Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>
+        {accounts.map((acc) => (
+          <Chip
+            key={acc.id}
+            label={acc.name}
+            selected={acc.id === accountId}
+            onPress={() => setAccountId(acc.id)}
+          />
+        ))}
+      </ScrollView>
+      <Text style={styles.groupLabel}>Category</Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>
+        {selectableCategories.map((cat) => (
+          <Chip
+            key={cat.id}
+            label={getCategoryDisplayName(cat.id, categoryMap)}
+            selected={cat.id === categoryId}
+            onPress={() => setSelectedCategoryId(cat.id)}
+          />
+        ))}
+      </ScrollView>
+      {selectionError ? <Text style={styles.error}>{selectionError}</Text> : null}
+      <Text style={styles.groupLabel}>Member</Text>
+      <SegmentedControl<MemberKey>
+        accessibilityLabel="Member"
+        value={memberKey}
+        onChange={setMemberKey}
+        options={[
+          { key: 'me', label: getMemberLabel('me') },
+          { key: 'spouse', label: getMemberLabel('spouse') },
+        ]}
+      />
+      <Text style={styles.groupLabel}>Visibility</Text>
+      <SegmentedControl<Visibility>
+        accessibilityLabel="Visibility"
+        value={visibility}
+        onChange={setVisibility}
+        options={[
+          { key: 'shared', label: 'Shared' },
+          { key: 'private', label: 'Private' },
+        ]}
+      />
+      <DateField label="Date" value={occurredAt} onChangeText={setOccurredAt} showError={submitted} />
+      <TextField
+        label="Trip / Event Tag (optional)"
+        value={tripTag}
+        onChangeText={setTripTag}
+        placeholder="e.g., Goa Trip 2026"
+      />
+      {existingTripTags.length > 0 ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>
+          {existingTripTags.map((tag) => (
+            <Chip
+              key={tag}
+              label={`#${tag}`}
+              selected={tripTag === tag}
+              onPress={() => setTripTag(tag)}
             />
-
-            <Text style={styles.label}>Description</Text>
-            <TextInput
-              style={styles.input}
-              value={title}
-              onChangeText={setTitle}
-              placeholder="e.g., Fuel refill, Groceries, Goa Flight"
-              placeholderTextColor={theme.colors.textMuted}
-            />
-
-            <Text style={styles.label}>Account (remembers last used)</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>
-              {accounts.map((acc) => {
-                const active = acc.id === accountId;
-                return (
-                  <Pressable
-                    key={acc.id}
-                    onPress={() => setAccountId(acc.id)}
-                    style={[styles.chip, active && styles.chipActive]}
-                  >
-                    <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                      {acc.name}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-
-            <Text style={styles.label}>Category</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>
-              {selectableCategories.map((cat) => {
-                const active = cat.id === categoryId;
-                return (
-                  <Pressable
-                    key={cat.id}
-                    onPress={() => setSelectedCategoryId(cat.id)}
-                    style={[styles.chip, active && styles.chipActive]}
-                  >
-                    <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                      {getCategoryDisplayName(cat.id, categoryMap)}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-
-            <View style={styles.row}>
-              <View style={styles.flex}>
-                <Text style={styles.label}>Member</Text>
-                <View style={styles.inlinePills}>
-                  {(['me', 'spouse'] as MemberKey[]).map((key) => {
-                    const active = memberKey === key;
-                    return (
-                      <Pressable
-                        key={key}
-                        onPress={() => setMemberKey(key)}
-                        style={[styles.miniPill, active && styles.chipActive]}
-                      >
-                        <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                          {getMemberLabel(key)}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-
-              <View style={styles.flex}>
-                <Text style={styles.label}>Visibility</Text>
-                <View style={styles.inlinePills}>
-                  {(['shared', 'private'] as Visibility[]).map((v) => {
-                    const active = visibility === v;
-                    return (
-                      <Pressable
-                        key={v}
-                        onPress={() => setVisibility(v)}
-                        style={[styles.miniPill, active && styles.chipActive]}
-                      >
-                        <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                          {v === 'shared' ? 'Shared' : 'Private'}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-            </View>
-
-            <Text style={styles.label}>Date (YYYY-MM-DD)</Text>
-            <TextInput
-              style={styles.input}
-              value={occurredAt}
-              onChangeText={setOccurredAt}
-              placeholder="2026-12-28"
-              placeholderTextColor={theme.colors.textMuted}
-              autoCapitalize="none"
-            />
-
-            <Text style={styles.label}>Trip / Event Tag (optional)</Text>
-            <TextInput
-              style={styles.input}
-              value={tripTag}
-              onChangeText={setTripTag}
-              placeholder="e.g., Goa Trip 2026"
-              placeholderTextColor={theme.colors.textMuted}
-            />
-            {existingTripTags.length > 0 ? (
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>
-                {existingTripTags.map((tag) => (
-                  <Pressable
-                    key={tag}
-                    onPress={() => setTripTag(tag)}
-                    style={[styles.chip, tripTag === tag && styles.chipActive]}
-                  >
-                    <Text style={[styles.chipText, tripTag === tag && styles.chipTextActive]}>
-                      #{tag}
-                    </Text>
-                  </Pressable>
-                ))}
-              </ScrollView>
-            ) : null}
-
-            <Text style={styles.label}>Notes (optional)</Text>
-            <TextInput
-              style={[styles.input, styles.notesInput]}
-              value={notes}
-              onChangeText={setNotes}
-              placeholder="Invoice ref, split details, or reminder..."
-              placeholderTextColor={theme.colors.textMuted}
-              multiline
-            />
-
-            <Pressable
-              style={[styles.saveBtn, saving && styles.saveBtnDisabled]}
-              disabled={saving}
-              onPress={handleSave}
-            >
-              <Text style={styles.saveText}>{saving ? 'Saving...' : 'Save Transaction'}</Text>
-            </Pressable>
-          </ScrollView>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+          ))}
+        </ScrollView>
+      ) : null}
+      <TextField
+        label="Notes (optional)"
+        value={notes}
+        onChangeText={setNotes}
+        placeholder="Invoice ref, split details, or reminder..."
+        multiline
+      />
+      <Button
+        label={saving ? 'Saving...' : 'Save Transaction'}
+        loading={saving}
+        onPress={() => void handleSave()}
+      />
+    </BottomSheet>
   );
 }
 
-const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: theme.colors.overlay,
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    backgroundColor: theme.colors.surface,
-    borderTopLeftRadius: theme.radius.xl,
-    borderTopRightRadius: theme.radius.xl,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    maxHeight: '90%',
-    paddingBottom: Platform.OS === 'ios' ? 28 : 16,
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: theme.spacing.lg,
-    paddingVertical: theme.spacing.md,
-    borderBottomWidth: 1,
-    borderBottomColor: theme.colors.border,
-  },
-  sheetTitle: {
-    color: theme.colors.text,
-    fontSize: theme.fontSize.lg,
-    fontWeight: '700',
-  },
-  closeBtn: {
-    paddingHorizontal: theme.spacing.sm,
-    paddingVertical: 4,
-  },
-  closeText: {
-    color: theme.colors.primary,
-    fontSize: theme.fontSize.md,
-    fontWeight: '600',
-  },
-  form: {
-    padding: theme.spacing.lg,
-    gap: theme.spacing.sm,
-  },
-  segmented: {
-    flexDirection: 'row',
-    backgroundColor: theme.colors.card,
-    borderRadius: theme.radius.md,
-    padding: 4,
-    gap: 6,
-    marginBottom: 4,
-  },
-  segmentBtn: {
-    flex: 1,
-    paddingVertical: 10,
-    borderRadius: theme.radius.sm,
-    alignItems: 'center',
-  },
-  segmentText: {
-    color: theme.colors.textMuted,
-    fontSize: theme.fontSize.md,
-    fontWeight: '600',
-  },
-  segmentTextActive: {
-    color: theme.colors.black,
-    fontWeight: '700',
-  },
-  label: {
-    color: theme.colors.textSecondary,
-    fontSize: theme.fontSize.xs,
-    fontWeight: '600',
-    marginTop: 6,
-  },
-  input: {
-    backgroundColor: theme.colors.card,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    borderRadius: theme.radius.md,
-    color: theme.colors.text,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: Platform.OS === 'ios' ? 12 : 9,
-    fontSize: theme.fontSize.md,
-  },
-  amountInput: {
-    fontSize: theme.fontSize.xl,
-    fontWeight: '700',
-  },
-  notesInput: {
-    minHeight: 68,
-    textAlignVertical: 'top',
-  },
-  chipsRow: {
-    gap: theme.spacing.sm,
-    paddingVertical: 4,
-  },
-  chip: {
-    backgroundColor: theme.colors.card,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    borderRadius: theme.radius.pill,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: 7,
-  },
-  chipActive: {
-    backgroundColor: theme.colors.primaryDark,
-    borderColor: theme.colors.primary,
-  },
-  chipText: {
-    color: theme.colors.textSecondary,
-    fontSize: theme.fontSize.xs,
-    fontWeight: '600',
-  },
-  chipTextActive: {
-    color: theme.colors.white,
-  },
-  row: {
-    flexDirection: 'row',
-    gap: theme.spacing.md,
-  },
-  flex: {
-    flex: 1,
-  },
-  inlinePills: {
-    flexDirection: 'row',
-    gap: 6,
-    marginTop: 4,
-  },
-  miniPill: {
-    flex: 1,
-    backgroundColor: theme.colors.card,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    borderRadius: theme.radius.pill,
-    paddingVertical: 8,
-    alignItems: 'center',
-  },
-  saveBtn: {
-    backgroundColor: theme.colors.primary,
-    borderRadius: theme.radius.md,
-    paddingVertical: 14,
-    alignItems: 'center',
-    marginTop: theme.spacing.md,
-  },
-  saveBtnDisabled: {
-    opacity: 0.6,
-  },
-  saveText: {
-    color: theme.colors.background,
-    fontSize: theme.fontSize.md,
-    fontWeight: '700',
-  },
-});
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    groupLabel: { ...typography.label, color: colors.textSecondary },
+    chipsRow: { gap: spacing.sm, paddingVertical: spacing.xs },
+    error: { ...typography.caption, color: colors.expense },
+  });

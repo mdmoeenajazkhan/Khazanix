@@ -10,6 +10,7 @@ import {
   type Transaction,
 } from '../types/domain';
 import { advanceRenewalDueDate } from '../utils/finance';
+import { normalizeThemePreference } from '../utils/themePreference';
 import { generateId } from '../utils/id';
 import { createSyncMetadata, mergeRecordsLww, nowIsoUtc } from '../utils/sync';
 import type {
@@ -30,6 +31,7 @@ const DEFAULT_PREFS: DevicePreferences = {
   active_member_key: 'me',
   biometric_lock_enabled: false,
   has_initialized_seed: false,
+  theme_preference: 'system',
 };
 
 function readStorage(key: string): string | null {
@@ -120,7 +122,8 @@ export class WebKhazanixRepository implements KhazanixRepository {
     const raw = readStorage(PREFS_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_PREFS };
     try {
-      return { ...DEFAULT_PREFS, ...(JSON.parse(raw) as Partial<DevicePreferences>) };
+      const parsed = JSON.parse(raw) as Partial<DevicePreferences>;
+      return { ...DEFAULT_PREFS, ...parsed, theme_preference: normalizeThemePreference(parsed.theme_preference) };
     } catch {
       return { ...DEFAULT_PREFS };
     }

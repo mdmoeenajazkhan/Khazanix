@@ -1,10 +1,11 @@
 # Design — Khazanix
 
-**Status:** Proposed (Senior UI/UX review, 2026-12-30)
+**Status:** UI-1 implemented (2026-12-30); UI-2 → UI-4 proposed. Decision **D1 decided
+2026-12-30: warm gold/emerald palette**. D2–D5 remain open.
 **Baseline reviewed:** `main` @ `d398d3c`, version `0.1.0` (Phase 1 local-first MVP)
 **Scope of this document:** UI/UX review findings, target design system, screen-by-screen
-target experience, and a phased implementation plan (UI-1 → UI-4). Nothing in the
-"target" sections is implemented yet; each phase lists its own acceptance criteria.
+target experience, and a phased implementation plan (UI-1 → UI-4). §4 and the UI-1 scope
+in §6 are implemented; the remaining "target" sections are not yet built.
 Product scope lives in [PRD.md](PRD.md); technical design in
 [ARCHITECTURE.md](ARCHITECTURE.md); schema in [SCHEMA.md](SCHEMA.md); security in
 [SECURITY_AND_PRIVACY.md](SECURITY_AND_PRIVACY.md).
@@ -198,8 +199,15 @@ starting tokens; every text/background pair must be contrast-checked (WCAG AA,
 | `reserve` | `#B79CFF` | `#6941C6` | Sinking fund / monthly reserve |
 
 Each semantic colour gets a `*Soft` variant (≈14% alpha) for badge/chip fills, as
-today. Category colours remain data-driven (`categories.color`) but the seed
-palette is re-tuned to sit on both themes.
+today. Category colours remain data-driven (`categories.color`); the seed palette was
+re-tuned in UI-1 to warm mid-tones legible on both themes (fresh installs only —
+existing databases keep their stored category colours).
+
+**UI-1 contrast adjustments (implemented):** the light starting values for
+`textMuted` (`#6B7A6F`), `primary` (`#B7791F`) and `expense` (`#D92D20`) failed WCAG
+AA 4.5:1 on one or more surfaces and were darkened to `#5F6F64`, `#96600F` and
+`#B42318` respectively. All text/background pairs in both themes are pinned by
+`tests/designSystem.test.ts`.
 
 ### 4.2 Typography
 
@@ -410,12 +418,24 @@ with toasts; ≥44px targets and accessibility labels throughout; content table
 **Files:** `src/constants/theme.ts` (+ theme context), `src/components/*`,
 all `src/screens/*`, `App.tsx`, `src/types/domain.ts` (device prefs),
 both repositories (pref persistence), `docs/DESIGN.md`, `CHANGELOG.md`.
-**Acceptance:**
-- [ ] Light, dark, and system themes render every screen; choice persists restart.
-- [ ] No screen defines its own chip/input/button/sheet styles.
-- [ ] All interactive elements ≥44px, labelled, with pressed states.
-- [ ] No developer strings outside Settings → Advanced.
-- [ ] Typecheck/lint/tests/doctor pass; Expo Go smoke on Android + iOS recorded.
+**Acceptance (UI-1 implementation, 2026-12-30):**
+- [x] Light, dark, and system themes on every screen (tokens + `ThemeProvider`);
+      choice persisted as a device preference in both repositories. *Restart
+      persistence and on-device rendering not yet verified — no device run.*
+- [x] No screen defines its own chip/input/button/sheet styles (grep-verified;
+      shared library in `src/components/`).
+- [x] Interactive elements ≥44px with labels/selected/pressed states in the
+      component library; essential text ≥12px.
+- [x] No developer strings outside Settings → Advanced (grep-verified).
+- [x] Typecheck/lint/tests/doctor pass (see CHANGELOG). **Expo Go smoke on
+      Android + iOS NOT yet done** — still required before calling UI-1 verified
+      on device.
+
+**UI-1 implementation notes:** no new dependencies were added. `DateField` is a
+validated text field (real calendar dates enforced inline) because a native picker
+needs `@react-native-community/datetimepicker`; haptics and swipe-to-dismiss are
+likewise deferred rather than adding modules in this phase. Success alerts became
+toasts; delete confirmations remain alerts (undo arrives in UI-3).
 
 ### UI-2 — Navigation + Home that answers questions
 
@@ -488,7 +508,7 @@ ship them first as small fixes ahead of the phases.
 
 | # | Decision | Recommendation |
 |---|---|---|
-| D1 | Brand palette: warm gold/emerald (§4.1) vs keep navy/sky | Gold/emerald — ownable, matches the name |
+| D1 | Brand palette: warm gold/emerald (§4.1) vs keep navy/sky | **Decided 2026-12-30: gold/emerald** (implemented in UI-1) |
 | D2 | Private entries on a shared device today: hide outside owner scope, or label-only until sync | Hide now; label honestly in Settings |
 | D3 | Navigation: centre-+ with Settings behind avatar vs keep 5 tabs | Centre-+ (§5.1) |
 | D4 | Sample data: opt-in during onboarding vs pre-loaded with banner | Opt-in (§5.2) |
