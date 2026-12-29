@@ -1,20 +1,16 @@
-import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
-import {
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Switch,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Platform, StyleSheet, Switch, Text, View } from 'react-native';
 
+import { Button } from '../components/Button';
+import { Chip, SegmentedControl } from '../components/Chip';
+import { TextField } from '../components/Fields';
+import { Avatar, ListRow, RowChevron } from '../components/ListRow';
+import { AppHeader, Screen } from '../components/Screen';
+import { useToast } from '../components/Toast';
 import { Badge, Card, SectionHeader } from '../components/UiPrimitives';
-import { theme } from '../constants/theme';
+import { spacing, typography, type ThemeColors } from '../constants/theme';
 import { useAppData } from '../context/AppDataContext';
+import { useTheme, useThemedStyles } from '../context/ThemeContext';
 import {
   exportJsonBackup,
   exportTransactionsCsv,
@@ -26,7 +22,7 @@ import {
   type BiometricStatus,
 } from '../services/biometricService';
 import { getSupabaseSyncReadiness } from '../services/supabaseConfig';
-import { CURRENCY_OPTIONS, type MemberKey } from '../types/domain';
+import { CURRENCY_OPTIONS, type MemberKey, type ThemePreference } from '../types/domain';
 import { confirmAction, showMessage } from '../utils/alerts';
 
 export function SettingsScreen() {
@@ -44,6 +40,9 @@ export function SettingsScreen() {
     clearSampleData,
     importBackup,
   } = useAppData();
+  const { colors, preference, setPreference } = useTheme();
+  const styles = useThemedStyles(createStyles);
+  const { showToast } = useToast();
 
   const [householdNameDraft, setHouseholdNameDraft] = useState<string | null>(null);
   const [meNameDraft, setMeNameDraft] = useState<string | null>(null);
@@ -54,7 +53,6 @@ export function SettingsScreen() {
     label: 'Checking...',
   });
   const [busy, setBusy] = useState(false);
-
   const supabaseStatus = getSupabaseSyncReadiness();
 
   const householdName = householdNameDraft ?? household?.name ?? 'Our Family Finance';
@@ -80,7 +78,7 @@ export function SettingsScreen() {
       setHouseholdNameDraft(null);
       setMeNameDraft(null);
       setSpouseNameDraft(null);
-      showMessage('Profile updated', 'Household and member display names saved locally.');
+      showToast({ message: 'Profile saved on this device.' });
     } catch (err) {
       showMessage('Save failed', err instanceof Error ? err.message : 'Unable to save profile.');
     }
@@ -91,51 +89,57 @@ export function SettingsScreen() {
       await updatePreferences({ biometric_lock_enabled: false });
       return;
     }
-
     if (!biometricStatus.available || !biometricStatus.enrolled) {
       showMessage(
         'Biometrics unavailable',
-        `${biometricStatus.label} is not enrolled on this device yet. You can still use Khazanix locally and enable this later in a device with biometrics.`
+        `${biometricStatus.label} is not set up on this device yet. You can enable the app lock later once biometrics are enrolled.`
       );
       return;
     }
-
     const auth = await promptBiometricAuth(`Enable ${biometricStatus.label} Lock`);
     if (auth.success) {
       await updatePreferences({ biometric_lock_enabled: true });
-      showMessage('App lock enabled', `Khazanix will ask for ${biometricStatus.label} on launch.`);
+      showToast({ message: `App lock on. Khazanix will ask for ${biometricStatus.label} on launch.` });
     } else {
       showMessage('Not enabled', auth.error ?? 'Authentication was cancelled.');
     }
   };
 
-  const handleExportJson = async () => {
+  const doExportJson = async () => {
     try {
       setBusy(true);
       const res = await exportJsonBackup(snapshot);
-      showMessage(
-        'Backup exported',
-        res.shared
-          ? `Prepared ${res.fileName} for saving or sharing.`
-          : `Saved ${res.fileName} to cache.`
-      );
+      showToast({
+        message: res.shared
+          ? `Backup ${res.fileName} ready to save or share.`
+          : `Backup ${res.fileName} saved.`,
+      });
     } catch (err) {
-      showMessage('Export failed', err instanceof Error ? err.message : 'Could not export JSON.');
+      showMessage('Export failed', err instanceof Error ? err.message : 'Could not export backup.');
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleExportJson = () => {
+    confirmAction(
+      'This backup file is not encrypted',
+      'Anyone with the file can read your household finance records. Store it somewhere private.',
+      'Export anyway',
+      () => void doExportJson(),
+      false
+    );
   };
 
   const handleExportCsv = async () => {
     try {
       setBusy(true);
       const res = await exportTransactionsCsv(snapshot);
-      showMessage(
-        'CSV exported',
-        res.shared
-          ? `Prepared ${res.fileName} for Excel / Google Sheets.`
-          : `Saved ${res.fileName} to cache.`
-      );
+      showToast({
+        message: res.shared
+          ? `Spreadsheet ${res.fileName} ready to save or share.`
+          : `Spreadsheet ${res.fileName} saved.`,
+      });
     } catch (err) {
       showMessage('Export failed', err instanceof Error ? err.message : 'Could not export CSV.');
     } finally {
@@ -149,10 +153,7 @@ export function SettingsScreen() {
       const payload = await pickAndParseJsonBackup();
       if (!payload) return;
       const result = await importBackup(payload);
-      showMessage(
-        'Backup merged',
-        `Merged ${result.mergedCount} newer/missing records using Last-Write-Wins (LWW) rules.`
-      );
+      showToast({ message: `Backup imported. ${result.mergedCount} newer records merged.` });
     } catch (err) {
       showMessage('Import failed', err instanceof Error ? err.message : 'Invalid backup file.');
     } finally {
@@ -167,387 +168,198 @@ export function SettingsScreen() {
       'Clear Sample Data',
       () => {
         void clearSampleData().then(() => {
-          showMessage('Sample data cleared', 'Your ledger is ready for real household entries.');
+          showToast({ message: 'Sample data cleared. Ready for real entries.' });
         });
       }
     );
   };
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
-        <Text style={styles.heading}>Settings & Sync Prep</Text>
-        <Text style={styles.subheading}>
-          Local-first storage · {Platform.OS === 'web' ? 'Web Preview Store' : 'expo-sqlite (WAL)'}
-        </Text>
+    <Screen>
+      <AppHeader title="Settings" subtitle="Stored on this device" />
 
-        {/* Household & Members */}
-        <SectionHeader title="Household Profile" />
-        <Card style={styles.card}>
-          <Text style={styles.label}>Household Name</Text>
-          <TextInput
-            style={styles.input}
-            value={householdName}
-            onChangeText={setHouseholdNameDraft}
-            placeholderTextColor={theme.colors.textMuted}
-          />
-          <View style={styles.row}>
-            <View style={styles.flex}>
-              <Text style={styles.label}>Your Name (`me`)</Text>
-              <TextInput
-                style={styles.input}
-                value={meName}
-                onChangeText={setMeNameDraft}
-                placeholderTextColor={theme.colors.textMuted}
-              />
-            </View>
-            <View style={styles.flex}>
-              <Text style={styles.label}>Spouse Name (`spouse`)</Text>
-              <TextInput
-                style={styles.input}
-                value={spouseName}
-                onChangeText={setSpouseNameDraft}
-                placeholderTextColor={theme.colors.textMuted}
-              />
-            </View>
+      <SectionHeader title="Household" />
+      <Card style={styles.card}>
+        <View style={styles.memberRow}>
+          <Avatar name={meName || 'Me'} memberKey="me" />
+          <Avatar name={spouseName || 'Spouse'} memberKey="spouse" />
+          <Text style={styles.actionDesc}>{householdName}</Text>
+        </View>
+        <TextField label="Household name" value={householdName} onChangeText={setHouseholdNameDraft} />
+        <View style={styles.row}>
+          <View style={styles.flex}>
+            <TextField label="Your name" value={meName} onChangeText={setMeNameDraft} />
           </View>
-
-          <Text style={styles.label}>Default Author for New Entries</Text>
-          <View style={styles.chipsWrap}>
-            {(['me', 'spouse'] as MemberKey[]).map((key) => (
-              <Pressable
-                key={key}
-                onPress={() => void updatePreferences({ active_member_key: key })}
-                style={[styles.chip, prefs.active_member_key === key && styles.chipActive]}
-              >
-                <Text
-                  style={[
-                    styles.chipText,
-                    prefs.active_member_key === key && styles.chipTextActive,
-                  ]}
-                >
-                  {key === 'me' ? meName || 'Me' : spouseName || 'Spouse'}
-                </Text>
-              </Pressable>
-            ))}
+          <View style={styles.flex}>
+            <TextField label="Partner's name" value={spouseName} onChangeText={setSpouseNameDraft} />
           </View>
-
-          <Pressable style={styles.primaryBtn} onPress={handleSaveProfile}>
-            <Text style={styles.primaryBtnText}>Save Profile</Text>
-          </Pressable>
-        </Card>
-
-        {/* Currency */}
-        <SectionHeader title="Display Currency" />
-        <Card style={styles.card}>
-          <View style={styles.chipsWrap}>
-            {CURRENCY_OPTIONS.map((opt) => {
-              const active = opt.code === currencyCode;
-              return (
-                <Pressable
-                  key={opt.code}
-                  onPress={() =>
-                    void updateHousehold({
-                      currency_code: opt.code,
-                      currency_symbol: opt.symbol,
-                    })
-                  }
-                  style={[styles.chip, active && styles.chipActive]}
-                >
-                  <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                    {opt.symbol} {opt.code}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        </Card>
-
-        {/* Backup & Export */}
-        <SectionHeader
-          title="Backup & Export"
-          subtitle="Keep regular encrypted/private copies outside git"
+        </View>
+        <Text style={styles.groupLabel}>Default author for new entries</Text>
+        <SegmentedControl<MemberKey>
+          accessibilityLabel="Default author for new entries"
+          value={prefs.active_member_key}
+          onChange={(key) => void updatePreferences({ active_member_key: key })}
+          options={[
+            { key: 'me', label: meName || 'Me' },
+            { key: 'spouse', label: spouseName || 'Spouse' },
+          ]}
         />
-        <Card style={styles.card}>
-          <Pressable disabled={busy} style={styles.actionRow} onPress={handleExportJson}>
-            <Ionicons name="download-outline" size={20} color={theme.colors.primary} />
-            <View style={styles.flex}>
-              <Text style={styles.actionTitle}>Export Backup (JSON)</Text>
-              <Text style={styles.actionDesc}>Full sync-ready snapshot with UUIDs & soft deletes</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={18} color={theme.colors.textMuted} />
-          </Pressable>
+        <Button label="Save Profile" onPress={() => void handleSaveProfile()} />
+      </Card>
 
-          <View style={styles.sep} />
-
-          <Pressable disabled={busy} style={styles.actionRow} onPress={handleImportJson}>
-            <Ionicons name="cloud-upload-outline" size={20} color={theme.colors.income} />
-            <View style={styles.flex}>
-              <Text style={styles.actionTitle}>Import Backup (JSON)</Text>
-              <Text style={styles.actionDesc}>Last-Write-Wins merge by UUID & updated_at</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={18} color={theme.colors.textMuted} />
-          </Pressable>
-
-          <View style={styles.sep} />
-
-          <Pressable disabled={busy} style={styles.actionRow} onPress={handleExportCsv}>
-            <Ionicons name="document-text-outline" size={20} color={theme.colors.warning} />
-            <View style={styles.flex}>
-              <Text style={styles.actionTitle}>Export Transactions (CSV)</Text>
-              <Text style={styles.actionDesc}>Spreadsheet-ready active ledger export</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={18} color={theme.colors.textMuted} />
-          </Pressable>
-        </Card>
-
-        {/* Sample Data */}
-        <SectionHeader title="Sample Data" />
-        <Card style={styles.card}>
-          <View style={styles.rowBetween}>
-            <Text style={styles.actionDesc}>
-              {hasSampleData
-                ? 'Demo household entries are currently loaded.'
-                : 'No demo entries currently active.'}
-            </Text>
-            <Badge
-              label={hasSampleData ? 'Seeded' : 'Clean'}
-              color={hasSampleData ? theme.colors.warning : theme.colors.income}
-              backgroundColor={hasSampleData ? theme.colors.warningSoft : theme.colors.incomeSoft}
-            />
-          </View>
-          <View style={styles.row}>
-            <Pressable style={[styles.secondaryBtn, styles.flex]} onPress={() => void loadSampleData()}>
-              <Text style={styles.secondaryBtnText}>Load Sample Data</Text>
-            </Pressable>
-            <Pressable style={[styles.dangerBtn, styles.flex]} onPress={handleClearSample}>
-              <Text style={styles.dangerBtnText}>Clear Sample Data</Text>
-            </Pressable>
-          </View>
-        </Card>
-
-        {/* Security */}
-        <SectionHeader title="Security" />
-        <Card style={styles.card}>
-          <View style={styles.rowBetween}>
-            <View style={styles.flex}>
-              <Text style={styles.actionTitle}>Biometric App Lock ({biometricStatus.label})</Text>
-              <Text style={styles.actionDesc}>
-                {biometricStatus.available
-                  ? biometricStatus.enrolled
-                    ? 'Ready via expo-local-authentication'
-                    : 'Hardware detected — enroll biometrics in device Settings'
-                  : 'Placeholder toggle (requires iOS/Android biometrics)'}
-              </Text>
-            </View>
-            <Switch
-              value={prefs.biometric_lock_enabled}
-              onValueChange={handleToggleBiometric}
-              trackColor={{ false: theme.colors.borderStrong, true: theme.colors.primaryDark }}
-              thumbColor={prefs.biometric_lock_enabled ? theme.colors.primary : theme.colors.textMuted}
-            />
-          </View>
-        </Card>
-
-        {/* Cloud Sync Readiness */}
-        <SectionHeader title="Cloud Sync (Supabase — Ready)" />
-        <Card style={styles.card}>
-          <View style={styles.rowBetween}>
-            <Text style={styles.actionTitle}>Phase 2/3 Family Sync</Text>
-            <Badge
-              label={supabaseStatus.isReady ? 'Env Ready' : 'Offline Only'}
-              color={supabaseStatus.isReady ? theme.colors.income : theme.colors.primary}
-              backgroundColor={
-                supabaseStatus.isReady ? theme.colors.incomeSoft : theme.colors.primarySoft
+      <SectionHeader title="Appearance" subtitle="Applies on this device only" />
+      <Card style={styles.card}>
+        <SegmentedControl<ThemePreference>
+          accessibilityLabel="Theme"
+          value={preference}
+          onChange={(next) => void setPreference(next)}
+          options={[
+            { key: 'system', label: 'System' },
+            { key: 'light', label: 'Light' },
+            { key: 'dark', label: 'Dark' },
+          ]}
+        />
+        <Text style={styles.actionDesc}>
+          System follows your phone light/dark setting. Your choice is saved on this device.
+        </Text>
+        <Text style={styles.groupLabel}>Display currency</Text>
+        <View style={styles.chipsWrap}>
+          {CURRENCY_OPTIONS.map((opt) => (
+            <Chip
+              key={opt.code}
+              label={`${opt.symbol} ${opt.code}`}
+              selected={opt.code === currencyCode}
+              onPress={() =>
+                void updateHousehold({ currency_code: opt.code, currency_symbol: opt.symbol })
               }
             />
-          </View>
-          <Text style={styles.actionDesc}>
-            All local records carry UUIDs, household_id, created_by, updated_at, is_deleted, and
-            visibility flags for seamless delta sync once you connect Supabase.
-          </Text>
-          <View style={styles.envBox}>
-            <Text style={styles.envLine}>
-              EXPO_PUBLIC_SUPABASE_URL:{' '}
-              <Text style={supabaseStatus.urlConfigured ? styles.envSet : styles.envMissing}>
-                {supabaseStatus.urlConfigured ? 'configured' : 'unset'}
-              </Text>
-            </Text>
-            <Text style={styles.envLine}>
-              EXPO_PUBLIC_SUPABASE_ANON_KEY:{' '}
-              <Text style={supabaseStatus.anonKeyConfigured ? styles.envSet : styles.envMissing}>
-                {supabaseStatus.anonKeyConfigured ? 'configured' : 'unset'}
-              </Text>
+          ))}
+        </View>
+      </Card>
+
+      <SectionHeader title="Security" />
+      <Card style={styles.card}>
+        <View style={styles.rowBetween}>
+          <View style={styles.flex}>
+            <Text style={styles.actionTitle}>App lock ({biometricStatus.label})</Text>
+            <Text style={styles.actionDesc}>
+              {biometricStatus.available
+                ? biometricStatus.enrolled
+                  ? 'Ready to use on this device'
+                  : 'Set up biometrics in your device Settings first'
+                : 'Needs a phone with fingerprint or face unlock'}
             </Text>
           </View>
-          <Text style={styles.envHint}>
-            Configure values in `.env.local` (never commit secrets or service_role keys).
+          <Switch
+            accessibilityLabel="Biometric app lock"
+            value={prefs.biometric_lock_enabled}
+            onValueChange={(next) => void handleToggleBiometric(next)}
+            trackColor={{ false: colors.borderStrong, true: colors.primaryDark }}
+            thumbColor={prefs.biometric_lock_enabled ? colors.primary : colors.textMuted}
+          />
+        </View>
+      </Card>
+
+      <SectionHeader title="Backup & Export" subtitle="Keep private copies somewhere safe" />
+      <Card style={styles.card}>
+        <ListRow
+          title="Export backup"
+          subtitle="Full copy of your household records. Not encrypted — store it privately."
+          onPress={busy ? undefined : handleExportJson}
+          trailing={<RowChevron />}
+        />
+        <View style={styles.sep} />
+        <ListRow
+          title="Import backup"
+          subtitle="Merge a backup file; newer records win."
+          onPress={busy ? undefined : () => void handleImportJson()}
+          trailing={<RowChevron />}
+        />
+        <View style={styles.sep} />
+        <ListRow
+          title="Export transactions (CSV)"
+          subtitle="Spreadsheet-ready copy of your ledger."
+          onPress={busy ? undefined : () => void handleExportCsv()}
+          trailing={<RowChevron />}
+        />
+      </Card>
+
+      <SectionHeader title="Sample Data" />
+      <Card style={styles.card}>
+        <View style={styles.rowBetween}>
+          <Text style={[styles.actionDesc, styles.flex]}>
+            {hasSampleData
+              ? 'Demo household entries are currently loaded.'
+              : 'No demo entries currently active.'}
           </Text>
-        </Card>
-      </ScrollView>
-    </SafeAreaView>
+          <Badge
+            label={hasSampleData ? 'Loaded' : 'Clean'}
+            color={hasSampleData ? colors.warning : colors.income}
+            backgroundColor={hasSampleData ? colors.warningSoft : colors.incomeSoft}
+          />
+        </View>
+        <View style={styles.row}>
+          <Button
+            label="Load Sample Data"
+            variant="secondary"
+            onPress={() => void loadSampleData()}
+            style={styles.flex}
+          />
+          <Button label="Clear Sample Data" variant="danger" onPress={handleClearSample} style={styles.flex} />
+        </View>
+      </Card>
+
+      <SectionHeader title="Advanced" subtitle="Family sync and storage details" />
+      <Card style={styles.card}>
+        <View style={styles.rowBetween}>
+          <Text style={styles.actionTitle}>Family sync</Text>
+          <Badge
+            label={supabaseStatus.isReady ? 'Ready' : 'Not set up yet'}
+            color={supabaseStatus.isReady ? colors.income : colors.primary}
+            backgroundColor={supabaseStatus.isReady ? colors.incomeSoft : colors.primarySoft}
+          />
+        </View>
+        <Text style={styles.actionDesc}>
+          {supabaseStatus.isReady
+            ? 'Sync configuration found on this device.'
+            : 'Family sync is not set up yet. Your records stay on this device.'}
+        </Text>
+        <Text style={styles.advancedLine}>
+          Storage: {Platform.OS === 'web' ? 'browser storage (web preview)' : 'on-device database'}
+        </Text>
+        <Text style={styles.advancedLine}>
+          EXPO_PUBLIC_SUPABASE_URL: {supabaseStatus.urlConfigured ? 'configured' : 'unset'}
+        </Text>
+        <Text style={styles.advancedLine}>
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: {supabaseStatus.anonKeyConfigured ? 'configured' : 'unset'}
+        </Text>
+        <Text style={styles.actionDesc}>
+          Configure values in `.env.local` (never commit secrets or service_role keys). Local
+          records carry sync metadata (UUID, household_id, created_by, updated_at, is_deleted,
+          visibility) for future delta sync.
+        </Text>
+      </Card>
+    </Screen>
   );
 }
 
-const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: theme.colors.background,
-  },
-  container: {
-    padding: theme.spacing.lg,
-    paddingBottom: 48,
-    gap: theme.spacing.md,
-  },
-  heading: {
-    color: theme.colors.text,
-    fontSize: theme.fontSize.xl,
-    fontWeight: '800',
-  },
-  subheading: {
-    color: theme.colors.textMuted,
-    fontSize: theme.fontSize.xs,
-    marginBottom: 4,
-  },
-  card: {
-    gap: theme.spacing.sm,
-  },
-  label: {
-    color: theme.colors.textSecondary,
-    fontSize: theme.fontSize.xs,
-    fontWeight: '600',
-  },
-  input: {
-    backgroundColor: theme.colors.surface,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    borderRadius: theme.radius.md,
-    color: theme.colors.text,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: Platform.OS === 'ios' ? 11 : 8,
-    fontSize: theme.fontSize.sm,
-  },
-  row: {
-    flexDirection: 'row',
-    gap: theme.spacing.sm,
-  },
-  rowBetween: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: theme.spacing.md,
-  },
-  flex: {
-    flex: 1,
-  },
-  chipsWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  chip: {
-    backgroundColor: theme.colors.surface,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    borderRadius: theme.radius.pill,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: 7,
-  },
-  chipActive: {
-    backgroundColor: theme.colors.primaryDark,
-    borderColor: theme.colors.primary,
-  },
-  chipText: {
-    color: theme.colors.textSecondary,
-    fontSize: theme.fontSize.xs,
-    fontWeight: '600',
-  },
-  chipTextActive: {
-    color: theme.colors.white,
-  },
-  primaryBtn: {
-    backgroundColor: theme.colors.primary,
-    borderRadius: theme.radius.md,
-    paddingVertical: 11,
-    alignItems: 'center',
-    marginTop: 4,
-  },
-  primaryBtnText: {
-    color: theme.colors.background,
-    fontSize: theme.fontSize.sm,
-    fontWeight: '700',
-  },
-  secondaryBtn: {
-    backgroundColor: theme.colors.cardElevated,
-    borderWidth: 1,
-    borderColor: theme.colors.borderStrong,
-    borderRadius: theme.radius.md,
-    paddingVertical: 10,
-    alignItems: 'center',
-  },
-  secondaryBtnText: {
-    color: theme.colors.text,
-    fontSize: theme.fontSize.xs,
-    fontWeight: '700',
-  },
-  dangerBtn: {
-    backgroundColor: theme.colors.expenseSoft,
-    borderWidth: 1,
-    borderColor: 'rgba(251, 113, 133, 0.4)',
-    borderRadius: theme.radius.md,
-    paddingVertical: 10,
-    alignItems: 'center',
-  },
-  dangerBtnText: {
-    color: theme.colors.expense,
-    fontSize: theme.fontSize.xs,
-    fontWeight: '700',
-  },
-  actionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.md,
-    paddingVertical: 4,
-  },
-  actionTitle: {
-    color: theme.colors.text,
-    fontSize: theme.fontSize.sm,
-    fontWeight: '700',
-  },
-  actionDesc: {
-    color: theme.colors.textMuted,
-    fontSize: theme.fontSize.xs,
-    marginTop: 2,
-    lineHeight: 16,
-  },
-  sep: {
-    height: 1,
-    backgroundColor: theme.colors.border,
-  },
-  envBox: {
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radius.md,
-    padding: theme.spacing.md,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    gap: 4,
-  },
-  envLine: {
-    color: theme.colors.textSecondary,
-    fontSize: theme.fontSize.xs,
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
-  },
-  envSet: {
-    color: theme.colors.income,
-    fontWeight: '700',
-  },
-  envMissing: {
-    color: theme.colors.warning,
-    fontWeight: '700',
-  },
-  envHint: {
-    color: theme.colors.textMuted,
-    fontSize: theme.fontSize.xs,
-    fontStyle: 'italic',
-  },
-});
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    card: { gap: spacing.sm },
+    memberRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    row: { flexDirection: 'row', gap: spacing.sm },
+    rowBetween: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      gap: spacing.md,
+      minHeight: 44,
+    },
+    flex: { flex: 1 },
+    groupLabel: { ...typography.label, color: colors.textSecondary },
+    chipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+    actionTitle: { ...typography.bodyStrong, color: colors.text },
+    actionDesc: { ...typography.body, color: colors.textMuted },
+    advancedLine: { ...typography.caption, color: colors.textSecondary },
+    sep: { height: 1, backgroundColor: colors.border },
+  });

@@ -5,7 +5,7 @@
     "version": "0.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "dark",
+    "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.innovatebits.householdfinance",
@@ -18,7 +18,7 @@
     "android": {
       "package": "com.innovatebits.householdfinance",
       "adaptiveIcon": {
-        "backgroundColor": "#0B1120",
+        "backgroundColor": "#0C1210",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -32,8 +32,8 @@
     "web": {
       "name": "Khazanix",
       "shortName": "Khazanix",
-      "themeColor": "#0B1120",
-      "backgroundColor": "#0B1120",
+      "themeColor": "#0C1210",
+      "backgroundColor": "#0C1210",
       "display": "standalone",
       "favicon": "./assets/favicon.png",
       "bundler": "metro"
@@ -60,7 +60,7 @@
         {
           "image": "./assets/splash-icon.png",
           "resizeMode": "contain",
-          "backgroundColor": "#0B1120"
+          "backgroundColor": "#0C1210"
         }
       ]
     ]

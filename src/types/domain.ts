@@ -1,4 +1,6 @@
 export type MemberKey = 'me' | 'spouse';
+/** Device-only appearance choice (DESIGN.md §4.1); never synced. */
+export type ThemePreference = 'system' | 'light' | 'dark';
 export type Visibility = 'shared' | 'private';
 export type FilterScope = 'combined' | 'me' | 'spouse';
 
@@ -100,6 +102,7 @@ export interface DevicePreferences {
   active_member_key: MemberKey;
   biometric_lock_enabled: boolean;
   has_initialized_seed: boolean;
+  theme_preference: ThemePreference;
 }
 
 export interface DatabaseSnapshot {

@@ -1,7 +1,10 @@
+import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
 import { StyleSheet, Text, View, type ViewStyle } from 'react-native';
 
-import { theme } from '../constants/theme';
+import { radius, spacing, typography, type ThemeColors } from '../constants/theme';
+import { useTheme, useThemedStyles } from '../context/ThemeContext';
+import { Button } from './Button';
 
 export function Card({
   children,
@@ -10,6 +13,7 @@ export function Card({
   children: React.ReactNode;
   style?: ViewStyle | ViewStyle[];
 }) {
+  const styles = useThemedStyles(createStyles);
   return <View style={[styles.card, style]}>{children}</View>;
 }
 
@@ -22,10 +26,13 @@ export function SectionHeader({
   subtitle?: string;
   right?: React.ReactNode;
 }) {
+  const styles = useThemedStyles(createStyles);
   return (
     <View style={styles.sectionHeader}>
       <View style={styles.sectionHeaderText}>
-        <Text style={styles.sectionTitle}>{title}</Text>
+        <Text style={styles.sectionTitle} accessibilityRole="header">
+          {title}
+        </Text>
         {subtitle ? <Text style={styles.sectionSubtitle}>{subtitle}</Text> : null}
       </View>
       {right}
@@ -35,16 +42,18 @@ export function SectionHeader({
 
 export function Badge({
   label,
-  color = theme.colors.primary,
-  backgroundColor = theme.colors.primarySoft,
+  color,
+  backgroundColor,
 }: {
   label: string;
   color?: string;
   backgroundColor?: string;
 }) {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
   return (
-    <View style={[styles.badge, { backgroundColor }]}>
-      <Text style={[styles.badgeText, { color }]}>{label}</Text>
+    <View style={[styles.badge, { backgroundColor: backgroundColor ?? colors.primarySoft }]}>
+      <Text style={[styles.badgeText, { color: color ?? colors.primary }]}>{label}</Text>
     </View>
   );
 }
@@ -52,74 +61,65 @@ export function Badge({
 export function EmptyState({
   title,
   description,
+  icon,
+  ctaLabel,
+  onCtaPress,
 }: {
   title: string;
   description: string;
+  icon?: keyof typeof Ionicons.glyphMap;
+  ctaLabel?: string;
+  onCtaPress?: () => void;
 }) {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
   return (
     <View style={styles.empty}>
+      {icon ? <Ionicons name={icon} size={32} color={colors.textMuted} /> : null}
       <Text style={styles.emptyTitle}>{title}</Text>
       <Text style={styles.emptyDesc}>{description}</Text>
+      {ctaLabel && onCtaPress ? (
+        <Button label={ctaLabel} onPress={onCtaPress} variant="secondary" />
+      ) : null}
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  card: {
-    backgroundColor: theme.colors.card,
-    borderRadius: theme.radius.lg,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    padding: theme.spacing.lg,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: theme.spacing.md,
-    gap: theme.spacing.sm,
-  },
-  sectionHeaderText: {
-    flex: 1,
-  },
-  sectionTitle: {
-    color: theme.colors.text,
-    fontSize: theme.fontSize.lg,
-    fontWeight: '700',
-  },
-  sectionSubtitle: {
-    color: theme.colors.textMuted,
-    fontSize: theme.fontSize.xs,
-    marginTop: 2,
-  },
-  badge: {
-    paddingHorizontal: theme.spacing.sm,
-    paddingVertical: 3,
-    borderRadius: theme.radius.pill,
-    alignSelf: 'flex-start',
-  },
-  badgeText: {
-    fontSize: theme.fontSize.xs,
-    fontWeight: '600',
-  },
-  empty: {
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radius.lg,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    borderStyle: 'dashed',
-    padding: theme.spacing.xl,
-    alignItems: 'center',
-  },
-  emptyTitle: {
-    color: theme.colors.text,
-    fontSize: theme.fontSize.md,
-    fontWeight: '600',
-    marginBottom: 4,
-  },
-  emptyDesc: {
-    color: theme.colors.textMuted,
-    fontSize: theme.fontSize.sm,
-    textAlign: 'center',
-  },
-});
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    card: {
+      backgroundColor: colors.card,
+      borderRadius: radius.lg,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: spacing.lg,
+    },
+    sectionHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+    },
+    sectionHeaderText: { flex: 1 },
+    sectionTitle: { ...typography.heading, color: colors.text },
+    sectionSubtitle: { ...typography.caption, color: colors.textMuted, marginTop: 2 },
+    badge: {
+      paddingHorizontal: spacing.sm,
+      paddingVertical: 3,
+      borderRadius: radius.pill,
+      alignSelf: 'flex-start',
+    },
+    badgeText: { ...typography.caption, fontWeight: '600' },
+    empty: {
+      backgroundColor: colors.surface,
+      borderRadius: radius.lg,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderStyle: 'dashed',
+      padding: spacing.xl,
+      alignItems: 'center',
+      gap: spacing.sm,
+    },
+    emptyTitle: { ...typography.bodyStrong, color: colors.text, textAlign: 'center' },
+    emptyDesc: { ...typography.body, color: colors.textMuted, textAlign: 'center' },
+  });

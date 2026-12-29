@@ -148,42 +148,42 @@ export function buildBaseCatalog(timestamp: string = nowIsoUtc()): Pick<
 
   const categories: Category[] = [
     // Income
-    cat(BASE_IDS.catIncome, 'Income', 'income', null, 'trending-up-outline', '#34D399'),
-    cat(BASE_IDS.catSalary, 'Salary', 'income', BASE_IDS.catIncome, 'briefcase-outline', '#34D399'),
-    cat(BASE_IDS.catBonus, 'Bonus & Side Income', 'income', BASE_IDS.catIncome, 'sparkles-outline', '#10B981'),
+    cat(BASE_IDS.catIncome, 'Income', 'income', null, 'trending-up-outline', '#1F9D66'),
+    cat(BASE_IDS.catSalary, 'Salary', 'income', BASE_IDS.catIncome, 'briefcase-outline', '#1F9D66'),
+    cat(BASE_IDS.catBonus, 'Bonus & Side Income', 'income', BASE_IDS.catIncome, 'sparkles-outline', '#178A5B'),
 
     // Insurance
-    cat(BASE_IDS.catInsurance, 'Insurance', 'expense', null, 'shield-checkmark-outline', '#A78BFA'),
-    cat(BASE_IDS.catInsTerm, 'Term Life', 'expense', BASE_IDS.catInsurance, 'shield-outline', '#A78BFA'),
-    cat(BASE_IDS.catInsMedical, 'Medical', 'expense', BASE_IDS.catInsurance, 'medkit-outline', '#8B5CF6'),
-    cat(BASE_IDS.catInsVehicle, 'Vehicle', 'expense', BASE_IDS.catInsurance, 'car-outline', '#C084FC'),
+    cat(BASE_IDS.catInsurance, 'Insurance', 'expense', null, 'shield-checkmark-outline', '#7C5CD6'),
+    cat(BASE_IDS.catInsTerm, 'Term Life', 'expense', BASE_IDS.catInsurance, 'shield-outline', '#7C5CD6'),
+    cat(BASE_IDS.catInsMedical, 'Medical', 'expense', BASE_IDS.catInsurance, 'medkit-outline', '#6D4BC4'),
+    cat(BASE_IDS.catInsVehicle, 'Vehicle', 'expense', BASE_IDS.catInsurance, 'car-outline', '#9678DC'),
 
     // Auto & Vehicle
-    cat(BASE_IDS.catAuto, 'Auto & Vehicle', 'expense', null, 'car-sport-outline', '#FBBF24'),
-    cat(BASE_IDS.catAutoService, 'Service', 'expense', BASE_IDS.catAuto, 'build-outline', '#FBBF24'),
-    cat(BASE_IDS.catAutoFuel, 'Fuel', 'expense', BASE_IDS.catAuto, 'flame-outline', '#F59E0B'),
-    cat(BASE_IDS.catAutoTolls, 'Tolls', 'expense', BASE_IDS.catAuto, 'trail-sign-outline', '#FCD34D'),
-    cat(BASE_IDS.catAutoRepairs, 'Repairs', 'expense', BASE_IDS.catAuto, 'construct-outline', '#D97706'),
-    cat(BASE_IDS.catAutoPuc, 'PUC', 'expense', BASE_IDS.catAuto, 'document-text-outline', '#FDE68A'),
+    cat(BASE_IDS.catAuto, 'Auto & Vehicle', 'expense', null, 'car-sport-outline', '#C98A1B'),
+    cat(BASE_IDS.catAutoService, 'Service', 'expense', BASE_IDS.catAuto, 'build-outline', '#C98A1B'),
+    cat(BASE_IDS.catAutoFuel, 'Fuel', 'expense', BASE_IDS.catAuto, 'flame-outline', '#B87A12'),
+    cat(BASE_IDS.catAutoTolls, 'Tolls', 'expense', BASE_IDS.catAuto, 'trail-sign-outline', '#D9A62E'),
+    cat(BASE_IDS.catAutoRepairs, 'Repairs', 'expense', BASE_IDS.catAuto, 'construct-outline', '#A86A0E'),
+    cat(BASE_IDS.catAutoPuc, 'PUC', 'expense', BASE_IDS.catAuto, 'document-text-outline', '#C9A227'),
 
     // Travel
-    cat(BASE_IDS.catTravel, 'Travel', 'expense', null, 'airplane-outline', '#38BDF8'),
-    cat(BASE_IDS.catTravelFlights, 'Flights', 'expense', BASE_IDS.catTravel, 'airplane-outline', '#38BDF8'),
-    cat(BASE_IDS.catTravelTrains, 'Trains', 'expense', BASE_IDS.catTravel, 'train-outline', '#0EA5E9'),
-    cat(BASE_IDS.catTravelHotels, 'Hotels', 'expense', BASE_IDS.catTravel, 'bed-outline', '#60A5FA'),
-    cat(BASE_IDS.catTravelLocal, 'Local', 'expense', BASE_IDS.catTravel, 'navigate-outline', '#22D3EE'),
-    cat(BASE_IDS.catTravelFood, 'Food', 'expense', BASE_IDS.catTravel, 'restaurant-outline', '#7DD3FC'),
+    cat(BASE_IDS.catTravel, 'Travel', 'expense', null, 'airplane-outline', '#1B7F9E'),
+    cat(BASE_IDS.catTravelFlights, 'Flights', 'expense', BASE_IDS.catTravel, 'airplane-outline', '#1B7F9E'),
+    cat(BASE_IDS.catTravelTrains, 'Trains', 'expense', BASE_IDS.catTravel, 'train-outline', '#166E8A'),
+    cat(BASE_IDS.catTravelHotels, 'Hotels', 'expense', BASE_IDS.catTravel, 'bed-outline', '#3E7CB1'),
+    cat(BASE_IDS.catTravelLocal, 'Local', 'expense', BASE_IDS.catTravel, 'navigate-outline', '#1E8A8A'),
+    cat(BASE_IDS.catTravelFood, 'Food', 'expense', BASE_IDS.catTravel, 'restaurant-outline', '#4A9BB5'),
 
     // Home & Living
-    cat(BASE_IDS.catHome, 'Home & Living', 'expense', null, 'home-outline', '#FB7185'),
-    cat(BASE_IDS.catHomeRent, 'Rent & Maintenance', 'expense', BASE_IDS.catHome, 'home-outline', '#FB7185'),
-    cat(BASE_IDS.catHomeGroceries, 'Groceries', 'expense', BASE_IDS.catHome, 'cart-outline', '#F43F5E'),
-    cat(BASE_IDS.catHomeUtilities, 'Utilities', 'expense', BASE_IDS.catHome, 'flash-outline', '#FDA4AF'),
+    cat(BASE_IDS.catHome, 'Home & Living', 'expense', null, 'home-outline', '#D95D4E'),
+    cat(BASE_IDS.catHomeRent, 'Rent & Maintenance', 'expense', BASE_IDS.catHome, 'home-outline', '#D95D4E'),
+    cat(BASE_IDS.catHomeGroceries, 'Groceries', 'expense', BASE_IDS.catHome, 'cart-outline', '#C2432F'),
+    cat(BASE_IDS.catHomeUtilities, 'Utilities', 'expense', BASE_IDS.catHome, 'flash-outline', '#DE7A6B'),
 
     // Healthcare
-    cat(BASE_IDS.catHealthcare, 'Healthcare', 'expense', null, 'heart-outline', '#2DD4BF'),
-    cat(BASE_IDS.catHealthConsult, 'Consultations', 'expense', BASE_IDS.catHealthcare, 'fitness-outline', '#2DD4BF'),
-    cat(BASE_IDS.catHealthMeds, 'Medicines', 'expense', BASE_IDS.catHealthcare, 'bandage-outline', '#14B8A6'),
+    cat(BASE_IDS.catHealthcare, 'Healthcare', 'expense', null, 'heart-outline', '#1E9E8A'),
+    cat(BASE_IDS.catHealthConsult, 'Consultations', 'expense', BASE_IDS.catHealthcare, 'fitness-outline', '#1E9E8A'),
+    cat(BASE_IDS.catHealthMeds, 'Medicines', 'expense', BASE_IDS.catHealthcare, 'bandage-outline', '#178A78'),
   ];
 
   return { households, household_members, accounts, categories };

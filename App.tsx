@@ -1,13 +1,17 @@
 import { Ionicons } from '@expo/vector-icons';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { DarkTheme, NavigationContainer } from '@react-navigation/native';
+import { DarkTheme, DefaultTheme, NavigationContainer } from '@react-navigation/native';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { theme } from './src/constants/theme';
+import { Button } from './src/components/Button';
+import { Avatar, Skeleton } from './src/components/ListRow';
+import { ToastProvider } from './src/components/Toast';
+import { spacing, typography, type ThemeColors } from './src/constants/theme';
 import { AppDataProvider, useAppData } from './src/context/AppDataContext';
+import { ThemeProvider, useTheme, useThemedStyles } from './src/context/ThemeContext';
 import { DashboardScreen } from './src/screens/DashboardScreen';
 import { RenewalsScreen } from './src/screens/RenewalsScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
@@ -17,20 +21,11 @@ import { promptBiometricAuth } from './src/services/biometricService';
 
 const Tab = createBottomTabNavigator();
 
-const navigationTheme = {
-  ...DarkTheme,
-  colors: {
-    ...DarkTheme.colors,
-    background: theme.colors.background,
-    card: theme.colors.surface,
-    text: theme.colors.text,
-    border: theme.colors.border,
-    primary: theme.colors.primary,
-  },
-};
-
 function AppShell() {
-  const { loading, error, prefs } = useAppData();
+  const { loading, error, prefs, household, members } = useAppData();
+  const { colors, scheme } = useTheme();
+  const styles = useThemedStyles(createStyles);
+  const insets = useSafeAreaInsets();
   const [hasUnlockedThisSession, setHasUnlockedThisSession] = useState(false);
   const promptedRef = useRef(false);
 
@@ -40,17 +35,32 @@ function AppShell() {
     if (!isLocked || promptedRef.current) return;
     promptedRef.current = true;
     void promptBiometricAuth('Unlock Khazanix').then((res) => {
-      if (res.success) {
-        setHasUnlockedThisSession(true);
-      }
+      if (res.success) setHasUnlockedThisSession(true);
     });
   }, [isLocked]);
+
+  const navigationTheme = useMemo(() => {
+    const base = scheme === 'light' ? DefaultTheme : DarkTheme;
+    return {
+      ...base,
+      colors: {
+        ...base.colors,
+        background: colors.background,
+        card: colors.surface,
+        text: colors.text,
+        border: colors.border,
+        primary: colors.primary,
+      },
+    };
+  }, [colors, scheme]);
 
   if (loading) {
     return (
       <View style={styles.center}>
-        <ActivityIndicator size="large" color={theme.colors.primary} />
-        <Text style={styles.centerText}>Loading Khazanix...</Text>
+        <Text style={styles.centerTitle}>Khazanix</Text>
+        <Skeleton height={72} label="Loading your household records" />
+        <Skeleton height={120} label="Loading" />
+        <Text style={styles.centerText}>Loading your household records...</Text>
       </View>
     );
   }
@@ -58,9 +68,12 @@ function AppShell() {
   if (error) {
     return (
       <View style={styles.center}>
-        <Ionicons name="alert-circle-outline" size={38} color={theme.colors.danger} />
-        <Text style={styles.errorTitle}>Database Error</Text>
-        <Text style={styles.centerText}>{error}</Text>
+        <Ionicons name="alert-circle-outline" size={38} color={colors.danger} />
+        <Text style={styles.centerTitle}>Something went wrong</Text>
+        <Text style={styles.centerText}>
+          Khazanix could not open the records stored on this device.
+        </Text>
+        <Text style={styles.detailText}>Details: {error}</Text>
       </View>
     );
   }
@@ -68,19 +81,24 @@ function AppShell() {
   if (isLocked) {
     return (
       <View style={styles.center}>
-        <Ionicons name="lock-closed-outline" size={44} color={theme.colors.primary} />
-        <Text style={styles.errorTitle}>Khazanix is Locked</Text>
-        <Text style={styles.centerText}>Authenticate to access your family finance records.</Text>
-        <Pressable
-          style={styles.unlockBtn}
+        <Ionicons name="lock-closed-outline" size={44} color={colors.primary} />
+        <Text style={styles.centerTitle}>{household?.name ?? 'Khazanix'} is locked</Text>
+        <View style={styles.memberRow}>
+          {members.map((member) => (
+            <Avatar key={member.id} name={member.display_name} memberKey={member.member_key} />
+          ))}
+        </View>
+        <Text style={styles.centerText}>Unlock to see your family finance records.</Text>
+        <Button
+          label="Unlock"
+          icon="lock-open-outline"
+          accessibilityLabel="Unlock Khazanix"
           onPress={() => {
             void promptBiometricAuth('Unlock Khazanix').then((res) => {
               if (res.success) setHasUnlockedThisSession(true);
             });
           }}
-        >
-          <Text style={styles.unlockBtnText}>Unlock Now</Text>
-        </Pressable>
+        />
       </View>
     );
   }
@@ -91,19 +109,16 @@ function AppShell() {
         screenOptions={({ route }) => ({
           headerShown: false,
           tabBarStyle: {
-            backgroundColor: theme.colors.surface,
-            borderTopColor: theme.colors.border,
+            backgroundColor: colors.surface,
+            borderTopColor: colors.border,
             borderTopWidth: 1,
-            height: 62,
-            paddingBottom: 8,
+            height: 56 + insets.bottom,
+            paddingBottom: insets.bottom > 0 ? insets.bottom : 8,
             paddingTop: 6,
           },
-          tabBarActiveTintColor: theme.colors.primary,
-          tabBarInactiveTintColor: theme.colors.textMuted,
-          tabBarLabelStyle: {
-            fontSize: 11,
-            fontWeight: '600',
-          },
+          tabBarActiveTintColor: colors.primary,
+          tabBarInactiveTintColor: colors.textMuted,
+          tabBarLabelStyle: { fontSize: 12, fontWeight: '600' },
           tabBarIcon: ({ color, size, focused }) => {
             let iconName: keyof typeof Ionicons.glyphMap = 'home-outline';
             if (route.name === 'Dashboard') {
@@ -131,46 +146,41 @@ function AppShell() {
   );
 }
 
+function ThemedRoot() {
+  const { scheme } = useTheme();
+  return (
+    <ToastProvider>
+      <StatusBar style={scheme === 'light' ? 'dark' : 'light'} />
+      <AppShell />
+    </ToastProvider>
+  );
+}
+
 export default function App() {
   return (
     <SafeAreaProvider>
       <AppDataProvider>
-        <StatusBar style="light" />
-        <AppShell />
+        <ThemeProvider>
+          <ThemedRoot />
+        </ThemeProvider>
       </AppDataProvider>
     </SafeAreaProvider>
   );
 }
 
-const styles = StyleSheet.create({
-  center: {
-    flex: 1,
-    backgroundColor: theme.colors.background,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: theme.spacing.xl,
-    gap: theme.spacing.md,
-  },
-  centerText: {
-    color: theme.colors.textMuted,
-    fontSize: theme.fontSize.sm,
-    textAlign: 'center',
-  },
-  errorTitle: {
-    color: theme.colors.text,
-    fontSize: theme.fontSize.lg,
-    fontWeight: '700',
-  },
-  unlockBtn: {
-    backgroundColor: theme.colors.primary,
-    paddingHorizontal: theme.spacing.xl,
-    paddingVertical: 12,
-    borderRadius: theme.radius.pill,
-    marginTop: 6,
-  },
-  unlockBtnText: {
-    color: theme.colors.background,
-    fontSize: theme.fontSize.sm,
-    fontWeight: '700',
-  },
-});
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    center: {
+      flex: 1,
+      backgroundColor: colors.background,
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: spacing.xl,
+      gap: spacing.md,
+      width: '100%',
+    },
+    centerTitle: { ...typography.title, color: colors.text, textAlign: 'center' },
+    centerText: { ...typography.body, color: colors.textMuted, textAlign: 'center' },
+    detailText: { ...typography.caption, color: colors.textMuted, textAlign: 'center' },
+    memberRow: { flexDirection: 'row', gap: spacing.sm },
+  });
