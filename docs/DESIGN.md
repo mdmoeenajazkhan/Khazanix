@@ -1,13 +1,14 @@
 # Design — Khazanix
 
-**Status:** UI-1, UI-2 and UI-3 implemented (2026-12-30); UI-4 proposed. Decisions
-**D1 gold/emerald palette**, **D2 hide private entries outside owner scope**,
-**D3 centre-+ navigation** and **D5 custom charts** decided 2026-12-30.
-D4 remains open.
+**Status:** UI plan complete — UI-1, UI-2, UI-3 and UI-4 implemented
+(2026-12-30). Decisions **D1 gold/emerald palette**, **D2 hide private entries
+outside owner scope**, **D3 centre-+ navigation**, **D4 opt-in sample data
+during onboarding** and **D5 custom charts** all decided 2026-12-30.
+Device/Expo Go verification for UI-1 → UI-4 is still owed (see §6 UI-4).
 **Baseline reviewed:** `main` @ `d398d3c`, version `0.1.0` (Phase 1 local-first MVP)
 **Scope of this document:** UI/UX review findings, target design system, screen-by-screen
 target experience, and a phased implementation plan (UI-1 → UI-4). §4 and the UI-1 scope
-the UI-2 scope and the UI-3 scope in §6 are implemented; the remaining "target" sections are not yet built.
+the UI-2, UI-3 and UI-4 scopes in §6 are implemented.
 Product scope lives in [PRD.md](PRD.md); technical design in
 [ARCHITECTURE.md](ARCHITECTURE.md); schema in [SCHEMA.md](SCHEMA.md); security in
 [SECURITY_AND_PRIVACY.md](SECURITY_AND_PRIVACY.md).
@@ -533,11 +534,22 @@ reader pass on primary flows).
 **Files:** `RenewalsScreen.tsx`, `VaultScreen.tsx`, `SettingsScreen.tsx`,
 `App.tsx` (onboarding gate, lock), repositories, `seedData.ts`, tests, docs.
 **Acceptance:**
-- [ ] Fresh install: onboarding → real accounts, or sample mode clearly labelled
-      and fully removable (accounts included).
-- [ ] Renewals always due-date ordered; progress math unit-tested.
-- [ ] Vault item without a file offers Attach; with a file shows preview/open.
+- [x] Fresh install: onboarding → real accounts, or sample mode clearly labelled
+      and fully removable (accounts included). *Sample accounts are
+      `is_sample = 1`; Clear Sample Data purges them unless a user record
+      references them. Existing installs are marked onboarded, never forced
+      through setup; unflagged seed accounts are reflagged only on exact seed
+      identity with no user references (`src/utils/onboarding.ts`, unit-tested).
+      Onboarding flow itself not yet device-verified.*
+- [x] Renewals always due-date ordered; progress math unit-tested.
+      *Grouped Overdue / Due in 30 days / Later with reserve-progress bars;
+      grouping boundaries + progress math in `tests/ui4.test.ts`.*
+- [x] Vault item without a file offers Attach; with a file shows preview/open.
+      *Search, grid/list, photo thumbnails + in-app preview, PDF Open/Share,
+      Attach via existing pickers. Picker/preview not yet device-verified.*
 - [ ] Spouse-persona task test passes: log spend, find next renewal, open policy.
+      *Not yet run — device task test still owed, together with the UI-1 → UI-4
+      Expo Go smoke, 130% font scaling and a screen-reader pass.*
 
 ### Suggested sequencing note
 
@@ -553,7 +565,7 @@ ship them first as small fixes ahead of the phases.
 | D1 | Brand palette: warm gold/emerald (§4.1) vs keep navy/sky | **Decided 2026-12-30: gold/emerald** (implemented in UI-1) |
 | D2 | Private entries on a shared device today: hide outside owner scope, or label-only until sync | **Decided 2026-12-30: hide now** (Combined hides both members' private entries; balances follow the same filter); labelled honestly in Settings |
 | D3 | Navigation: centre-+ with Settings behind avatar vs keep 5 tabs | **Decided 2026-12-30: centre-+** (implemented in UI-2) |
-| D4 | Sample data: opt-in during onboarding vs pre-loaded with banner | Opt-in (§5.2) |
+| D4 | Sample data: opt-in during onboarding vs pre-loaded with banner | **Decided 2026-12-30: opt-in** (implemented in UI-4; fresh installs start empty, sample mode bannered + one-tap removable incl. accounts) |
 | D5 | Charts: custom SVG/views vs adding a chart library | **Decided 2026-12-30: custom views** (implemented in UI-2, no dependency) |
 
 ## 8. Success measures

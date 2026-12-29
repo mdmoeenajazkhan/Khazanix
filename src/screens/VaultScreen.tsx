@@ -1,9 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Button, IconButton } from '../components/Button';
-import { Chip } from '../components/Chip';
+import { Chip, SegmentedControl } from '../components/Chip';
 import { TextField } from '../components/Fields';
 import { SettingsAvatarButton } from '../components/HeaderActions';
 import { Avatar } from '../components/ListRow';
@@ -19,9 +19,9 @@ import {
   shareLocalAttachment,
   type PickedLocalAsset,
 } from '../services/attachmentService';
-import type { Attachment, AttachmentType, LinkedEntityType } from '../types/domain';
-import { confirmAction, showMessage } from '../utils/alerts';
-import { filterByScope, formatShortDate } from '../utils/finance';
+import type { Attachment, AttachmentType, LinkedEntityType, Visibility } from '../types/domain';
+import { showMessage } from '../utils/alerts';
+import { filterByScope, formatShortDate, isImageAttachment, searchVaultItems } from '../utils/finance';
 
 const FILTER_TYPES: ('all' | AttachmentType)[] = ['all', 'policy', 'receipt', 'invoice', 'note'];
 
@@ -38,6 +38,24 @@ function typeLabel(t: AttachmentType): string {
   }
 }
 
+function typeIcon(t: AttachmentType): keyof typeof Ionicons.glyphMap {
+  switch (t) {
+    case 'policy':
+      return 'document-lock-outline';
+    case 'invoice':
+      return 'receipt-outline';
+    case 'receipt':
+      return 'image-outline';
+    case 'note':
+      return 'create-outline';
+  }
+}
+
+/**
+ * Vault (UI-4, DESIGN §5.7): search, grid/list, photo thumbnails, detail
+ * with in-app image preview and Attach for metadata-only items.
+ * D2: follows current scope; Combined hides private items.
+ */
 export function VaultScreen({
   onOpenSettings,
   addRequestToken = 0,
@@ -54,7 +72,9 @@ export function VaultScreen({
     scope,
     prefs,
     createAttachment,
+    updateAttachment,
     deleteAttachment,
+    restoreAttachment,
     getMemberLabel,
   } = useAppData();
   const { colors } = useTheme();
@@ -62,6 +82,9 @@ export function VaultScreen({
   const { showToast } = useToast();
 
   const [filterType, setFilterType] = useState<'all' | AttachmentType>('all');
+  const [query, setQuery] = useState('');
+  const [layout, setLayout] = useState<'list' | 'grid'>('list');
+  const [selected, setSelected] = useState<Attachment | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [title, setTitle] = useState('');
   const [attType, setAttType] = useState<AttachmentType>('policy');
@@ -70,22 +93,23 @@ export function VaultScreen({
   const [provider, setProvider] = useState('');
   const [policyNumber, setPolicyNumber] = useState('');
   const [notes, setNotes] = useState('');
+  const [visibility, setVisibility] = useState<Visibility>('shared');
   const [pickedFile, setPickedFile] = useState<PickedLocalAsset | null>(null);
   const [submitted, setSubmitted] = useState(false);
 
-  // D2: private items only in the owner's own scope. Vault has no scope
-  // toggle of its own, so it follows the scope chosen on Home/Ledger;
-  // Combined therefore hides both members' private items.
   const attachments = useMemo(() => filterByScope(allAttachments, scope), [allAttachments, scope]);
   const transactions = useMemo(() => filterByScope(allTransactions, scope), [allTransactions, scope]);
   const renewals = useMemo(() => filterByScope(allRenewals, scope), [allRenewals, scope]);
   const txMap = useMemo(() => new Map(transactions.map((t) => [t.id, t])), [transactions]);
   const renewalMap = useMemo(() => new Map(renewals.map((r) => [r.id, r])), [renewals]);
-  const filtered = useMemo(
-    () =>
-      filterType === 'all' ? attachments : attachments.filter((a) => a.attachment_type === filterType),
-    [attachments, filterType]
-  );
+  const filtered = useMemo(() => {
+    const byType =
+      filterType === 'all' ? attachments : attachments.filter((a) => a.attachment_type === filterType);
+    return searchVaultItems(byType, query);
+  }, [attachments, filterType, query]);
+  const selectedLive = selected
+    ? (attachments.find((a) => a.id === selected.id) ?? null)
+    : null;
 
   const openAddModal = useCallback(() => {
     setTitle('');
@@ -95,12 +119,12 @@ export function VaultScreen({
     setProvider('');
     setPolicyNumber('');
     setNotes('');
+    setVisibility('shared');
     setPickedFile(null);
     setSubmitted(false);
     setAddOpen(true);
   }, []);
 
-  // Centre-+ long-press "Add to Vault" (App.tsx) opens this sheet.
   const handledTokenRef = useRef(0);
   useEffect(() => {
     if (addRequestToken > 0 && addRequestToken !== handledTokenRef.current) {
@@ -110,27 +134,15 @@ export function VaultScreen({
     }
   }, [addRequestToken, onAddRequestHandled, openAddModal]);
 
-  const handlePickPhoto = async () => {
+  const pick = async (kind: 'photo' | 'document') => {
     try {
-      const asset = await pickReceiptPhoto();
+      const asset = kind === 'photo' ? await pickReceiptPhoto() : await pickPolicyDocument();
       if (asset) {
         setPickedFile(asset);
         if (!title.trim()) setTitle(asset.fileName.replace(/\.[^.]+$/, ''));
       }
     } catch (err) {
-      showMessage('Photo picker error', err instanceof Error ? err.message : 'Unable to pick photo.');
-    }
-  };
-
-  const handlePickDocument = async () => {
-    try {
-      const asset = await pickPolicyDocument();
-      if (asset) {
-        setPickedFile(asset);
-        if (!title.trim()) setTitle(asset.fileName.replace(/\.[^.]+$/, ''));
-      }
-    } catch (err) {
-      showMessage('Document picker error', err instanceof Error ? err.message : 'Unable to pick file.');
+      showMessage('Picker error', err instanceof Error ? err.message : 'Unable to pick file.');
     }
   };
 
@@ -150,7 +162,7 @@ export function VaultScreen({
         policy_number: policyNumber.trim() || null,
         notes: notes.trim() || null,
         created_by: prefs.active_member_key,
-        visibility: 'shared',
+        visibility,
       });
       setAddOpen(false);
       showToast({ message: 'Saved to Vault.' });
@@ -160,13 +172,7 @@ export function VaultScreen({
   };
 
   const handleOpenFile = async (item: Attachment) => {
-    if (!item.local_file_uri) {
-      showMessage(
-        'No file attached',
-        'This entry has details only. Add a new photo or PDF to store a copy on this device.'
-      );
-      return;
-    }
+    if (!item.local_file_uri) return;
     try {
       await shareLocalAttachment(item.local_file_uri, item.mime_type);
     } catch (err) {
@@ -174,9 +180,37 @@ export function VaultScreen({
     }
   };
 
-  const handleDelete = (item: Attachment) => {
-    confirmAction('Delete this vault entry?', `"${item.title}" will be removed.`, 'Delete', () => {
-      void deleteAttachment(item.id);
+  const handleAttach = async (item: Attachment, kind: 'photo' | 'document') => {
+    try {
+      const asset = kind === 'photo' ? await pickReceiptPhoto() : await pickPolicyDocument();
+      if (!asset) return;
+      await updateAttachment({
+        id: item.id,
+        title: item.title,
+        attachment_type: item.attachment_type,
+        linked_entity_type: item.linked_entity_type,
+        linked_entity_id: item.linked_entity_id,
+        file_name: asset.fileName,
+        mime_type: asset.mimeType,
+        local_file_uri: asset.localUri,
+        provider: item.provider,
+        policy_number: item.policy_number,
+        notes: item.notes,
+        visibility: item.visibility,
+      });
+      showToast({ message: 'File attached.' });
+    } catch (err) {
+      showMessage('Attach failed', err instanceof Error ? err.message : 'Unable to attach file.');
+    }
+  };
+
+  const handleDelete = async (item: Attachment) => {
+    setSelected(null);
+    await deleteAttachment(item.id);
+    showToast({
+      message: `Deleted “${item.title}”`,
+      actionLabel: 'Undo',
+      onAction: () => void restoreAttachment(item.id),
     });
   };
 
@@ -190,6 +224,37 @@ export function VaultScreen({
     return tx ? `Ledger: ${tx.title} (${formatShortDate(tx.occurred_at)})` : null;
   };
 
+  const renderThumb = (item: Attachment, size: 'list' | 'grid') =>
+    isImageAttachment(item) && item.local_file_uri ? (
+      <Image
+        source={{ uri: item.local_file_uri }}
+        style={size === 'grid' ? styles.gridThumb : styles.listThumb}
+        resizeMode="cover"
+        accessibilityLabel={`Photo for ${item.title}`}
+      />
+    ) : (
+      <View style={[styles.iconCircle, size === 'grid' && styles.gridIcon]}>
+        <Ionicons name={typeIcon(item.attachment_type)} size={20} color={colors.primary} />
+      </View>
+    );
+
+  const renderBadges = (item: Attachment) => (
+    <View style={styles.badgeRow}>
+      <Badge label={typeLabel(item.attachment_type)} />
+      <Badge
+        label={item.local_file_uri ? 'Saved on this device' : 'No file attached'}
+        color={item.local_file_uri ? colors.income : colors.textMuted}
+        backgroundColor={item.local_file_uri ? colors.incomeSoft : colors.cardElevated}
+      />
+      {item.visibility === 'private' ? (
+        <Badge label="Private" color={colors.textSecondary} backgroundColor={colors.surface} />
+      ) : null}
+      {item.is_sample === 1 ? (
+        <Badge label="Sample" color={colors.warning} backgroundColor={colors.warningSoft} />
+      ) : null}
+    </View>
+  );
+
   return (
     <Screen>
       <AppHeader
@@ -202,66 +267,93 @@ export function VaultScreen({
           </View>
         }
       />
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
-        {FILTER_TYPES.map((t) => (
-          <Chip
-            key={t}
-            label={t === 'all' ? 'All' : typeLabel(t)}
-            selected={filterType === t}
-            onPress={() => setFilterType(t)}
-          />
-        ))}
-      </ScrollView>
+      <TextField
+        label="Search vault"
+        value={query}
+        onChangeText={setQuery}
+        placeholder="Title, provider or policy number"
+        accessibilityLabel="Search vault by title, provider or policy number"
+      />
+      <View style={styles.controlsRow}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.filterRow}
+          style={styles.flex}
+        >
+          {FILTER_TYPES.map((t) => (
+            <Chip
+              key={t}
+              label={t === 'all' ? 'All' : typeLabel(t)}
+              selected={filterType === t}
+              accessibilityLabel={`Show ${t === 'all' ? 'all' : typeLabel(t)} items`}
+              onPress={() => setFilterType(t)}
+            />
+          ))}
+        </ScrollView>
+        <SegmentedControl
+          accessibilityLabel="Vault layout"
+          options={[
+            { key: 'list', label: 'List' },
+            { key: 'grid', label: 'Grid' },
+          ]}
+          value={layout}
+          onChange={setLayout}
+        />
+      </View>
 
       {filtered.length === 0 ? (
         <EmptyState
-          title="Vault is empty"
-          description="Store medical policies, term schedules, vehicle invoices, or receipt photos on this device."
+          title={attachments.length === 0 ? 'Vault is empty' : 'Nothing matches'}
+          description={
+            attachments.length === 0
+              ? 'Store medical policies, term schedules, vehicle invoices, or receipt photos on this device.'
+              : 'Try a different search or filter.'
+          }
           icon="folder-open-outline"
-          ctaLabel="Add to Vault"
-          onCtaPress={openAddModal}
+          ctaLabel={attachments.length === 0 ? 'Add to Vault' : 'Clear search'}
+          onCtaPress={attachments.length === 0 ? openAddModal : () => { setQuery(''); setFilterType('all'); }}
         />
+      ) : layout === 'grid' ? (
+        <View style={styles.grid}>
+          {filtered.map((item) => (
+            <Pressable
+              key={item.id}
+              accessibilityRole="button"
+              accessibilityLabel={`Open ${item.title}`}
+              onPress={() => setSelected(item)}
+              style={({ pressed }) => [styles.gridCell, pressed && styles.pressed]}
+            >
+              {renderThumb(item, 'grid')}
+              <Text style={styles.gridTitle} numberOfLines={2}>{item.title}</Text>
+              <Text style={styles.metaText}>{typeLabel(item.attachment_type)}</Text>
+              {!item.local_file_uri ? (
+                <Text style={styles.metaText}>No file attached</Text>
+              ) : null}
+            </Pressable>
+          ))}
+        </View>
       ) : (
         filtered.map((item) => {
           const linkedLabel = getLinkedLabel(item);
           return (
             <Card key={item.id} style={styles.card}>
-              <View style={styles.cardTop}>
-                <View style={styles.iconCircle}>
-                  <Ionicons
-                    name={
-                      item.attachment_type === 'policy'
-                        ? 'document-lock-outline'
-                        : item.attachment_type === 'invoice'
-                          ? 'receipt-outline'
-                          : item.attachment_type === 'receipt'
-                            ? 'image-outline'
-                            : 'create-outline'
-                    }
-                    size={20}
-                    color={colors.primary}
-                  />
-                </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Open ${item.title}`}
+                onPress={() => setSelected(item)}
+                style={({ pressed }) => [styles.cardTop, pressed && styles.pressed]}
+              >
+                {renderThumb(item, 'list')}
                 <View style={styles.cardInfo}>
                   <Text style={styles.cardTitle}>{item.title}</Text>
-                  <View style={styles.badgeRow}>
-                    <Badge label={typeLabel(item.attachment_type)} />
-                    <Badge
-                      label={item.local_file_uri ? 'Saved on this device' : 'No file attached'}
-                      color={item.local_file_uri ? colors.income : colors.textMuted}
-                      backgroundColor={item.local_file_uri ? colors.incomeSoft : colors.cardElevated}
-                    />
-                  </View>
+                  {renderBadges(item)}
                 </View>
                 <View style={styles.ownerWrap}>
-                  <Avatar
-                    name={getMemberLabel(item.created_by)}
-                    memberKey={item.created_by}
-                    size={30}
-                  />
+                  <Avatar name={getMemberLabel(item.created_by)} memberKey={item.created_by} size={30} />
                   <Text style={styles.ownerLabel}>{getMemberLabel(item.created_by)}</Text>
                 </View>
-              </View>
+              </Pressable>
               {item.provider || item.policy_number ? (
                 <Text style={styles.metaText}>
                   {[item.provider, item.policy_number ? `Ref: ${item.policy_number}` : null]
@@ -269,26 +361,30 @@ export function VaultScreen({
                     .join(' · ')}
                 </Text>
               ) : null}
-              {item.file_name ? (
-                <Text style={styles.metaText} numberOfLines={1}>
-                  File: {item.file_name}
-                </Text>
-              ) : null}
               {linkedLabel ? <Text style={styles.linkedText}>{linkedLabel}</Text> : null}
-              {item.notes ? <Text style={styles.metaText}>{item.notes}</Text> : null}
               <View style={styles.cardActions}>
-                <Button
-                  label={item.local_file_uri ? 'Open / Share' : 'No file attached'}
-                  icon={item.local_file_uri ? 'share-outline' : 'information-circle-outline'}
-                  variant="ghost"
-                  accessibilityLabel={`${item.local_file_uri ? 'Open or share' : 'About'} ${item.title}`}
-                  onPress={() => void handleOpenFile(item)}
-                />
+                {item.local_file_uri ? (
+                  <Button
+                    label="Open / Share"
+                    icon="share-outline"
+                    variant="ghost"
+                    accessibilityLabel={`Open or share ${item.title}`}
+                    onPress={() => void handleOpenFile(item)}
+                  />
+                ) : (
+                  <Button
+                    label="Attach file"
+                    icon="attach-outline"
+                    variant="ghost"
+                    accessibilityLabel={`Attach a file to ${item.title}`}
+                    onPress={() => setSelected(item)}
+                  />
+                )}
                 <IconButton
                   icon="trash-outline"
                   label={`Delete ${item.title}`}
                   color={colors.textMuted}
-                  onPress={() => handleDelete(item)}
+                  onPress={() => void handleDelete(item)}
                 />
               </View>
             </Card>
@@ -296,20 +392,104 @@ export function VaultScreen({
         })
       )}
 
+      <BottomSheet
+        visible={Boolean(selectedLive)}
+        title={selectedLive?.title ?? 'Vault item'}
+        onClose={() => setSelected(null)}
+      >
+        {selectedLive ? (
+          <>
+            {isImageAttachment(selectedLive) && selectedLive.local_file_uri ? (
+              <Image
+                source={{ uri: selectedLive.local_file_uri }}
+                style={styles.preview}
+                resizeMode="contain"
+                accessibilityLabel={`Preview of ${selectedLive.title}`}
+              />
+            ) : null}
+            {renderBadges(selectedLive)}
+            <View style={styles.ownerRow}>
+              <Avatar
+                name={getMemberLabel(selectedLive.created_by)}
+                memberKey={selectedLive.created_by}
+                size={32}
+              />
+              <Text style={styles.metaText}>
+                Added by {getMemberLabel(selectedLive.created_by)} ·{' '}
+                {selectedLive.visibility === 'private' ? 'Private' : 'Shared'}
+              </Text>
+            </View>
+            {selectedLive.provider ? (
+              <Text style={styles.metaText}>Provider: {selectedLive.provider}</Text>
+            ) : null}
+            {selectedLive.policy_number ? (
+              <Text style={styles.metaText}>Policy / Ref: {selectedLive.policy_number}</Text>
+            ) : null}
+            {selectedLive.file_name ? (
+              <Text style={styles.metaText}>File: {selectedLive.file_name}</Text>
+            ) : null}
+            {getLinkedLabel(selectedLive) ? (
+              <Text style={styles.linkedText}>{getLinkedLabel(selectedLive)}</Text>
+            ) : null}
+            {selectedLive.notes ? <Text style={styles.metaText}>{selectedLive.notes}</Text> : null}
+            {!selectedLive.local_file_uri ? (
+              <>
+                <Text style={styles.metaText}>
+                  No file attached yet — this entry has details only. Attach a photo or PDF to
+                  keep a copy on this device.
+                </Text>
+                <View style={styles.pickerRow}>
+                  <Button
+                    label="Attach photo"
+                    icon="image-outline"
+                    variant="secondary"
+                    accessibilityLabel={`Attach a photo to ${selectedLive.title}`}
+                    onPress={() => void handleAttach(selectedLive, 'photo')}
+                    style={styles.flex}
+                  />
+                  <Button
+                    label="Attach PDF"
+                    icon="document-outline"
+                    variant="secondary"
+                    accessibilityLabel={`Attach a PDF to ${selectedLive.title}`}
+                    onPress={() => void handleAttach(selectedLive, 'document')}
+                    style={styles.flex}
+                  />
+                </View>
+              </>
+            ) : (
+              <Button
+                label="Open / Share file"
+                icon="share-outline"
+                accessibilityLabel={`Open or share ${selectedLive.title}`}
+                onPress={() => void handleOpenFile(selectedLive)}
+              />
+            )}
+            <Button
+              label="Delete"
+              variant="danger"
+              icon="trash-outline"
+              accessibilityLabel={`Delete ${selectedLive.title}`}
+              onPress={() => void handleDelete(selectedLive)}
+            />
+          </>
+        ) : null}
+      </BottomSheet>
+
       <BottomSheet visible={addOpen} title="Add to Vault" onClose={() => setAddOpen(false)}>
         <View style={styles.pickerRow}>
           <Button
             label="Attach Photo"
             icon="image-outline"
             variant="secondary"
-            onPress={() => void handlePickPhoto()}
+            onPress={() => void pick('photo')}
             style={styles.flex}
           />
           <Button
             label="Attach PDF / File"
             icon="document-outline"
             variant="secondary"
-            onPress={() => void handlePickDocument()}
+            onPress={() => void pick('document')}
             style={styles.flex}
           />
         </View>
@@ -328,7 +508,13 @@ export function VaultScreen({
         <Text style={styles.groupLabel}>Document Type</Text>
         <View style={styles.chipsWrap}>
           {(['policy', 'receipt', 'invoice', 'note'] as AttachmentType[]).map((t) => (
-            <Chip key={t} label={typeLabel(t)} selected={attType === t} onPress={() => setAttType(t)} />
+            <Chip
+              key={t}
+              label={typeLabel(t)}
+              selected={attType === t}
+              accessibilityLabel={`Type ${typeLabel(t)}`}
+              onPress={() => setAttType(t)}
+            />
           ))}
         </View>
         <Text style={styles.groupLabel}>Link To (optional)</Text>
@@ -344,6 +530,7 @@ export function VaultScreen({
               key={opt.key}
               label={opt.label}
               selected={linkedType === opt.key}
+              accessibilityLabel={`Link to ${opt.label}`}
               onPress={() => {
                 setLinkedType(opt.key);
                 setLinkedId('');
@@ -379,6 +566,16 @@ export function VaultScreen({
           placeholder="Claim helpline, nominee details, warranty note..."
           multiline
         />
+        <Text style={styles.groupLabel}>Who can see this</Text>
+        <SegmentedControl
+          accessibilityLabel="Vault item visibility"
+          options={[
+            { key: 'shared', label: 'Shared' },
+            { key: 'private', label: 'Private' },
+          ]}
+          value={visibility}
+          onChange={setVisibility}
+        />
         <Button label="Save Vault Item" onPress={() => void handleSave()} />
       </BottomSheet>
     </Screen>
@@ -388,12 +585,15 @@ export function VaultScreen({
 const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     flex: { flex: 1 },
+    pressed: { opacity: 0.75 },
     headerActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    controlsRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
     ownerWrap: { alignItems: 'center', gap: 2 },
     ownerLabel: { ...typography.caption, color: colors.textMuted },
+    ownerRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
     filterRow: { gap: spacing.sm, paddingVertical: spacing.xs },
     card: { gap: spacing.sm },
-    cardTop: { flexDirection: 'row', gap: spacing.md, alignItems: 'flex-start' },
+    cardTop: { flexDirection: 'row', gap: spacing.md, alignItems: 'flex-start', minHeight: 44 },
     iconCircle: {
       width: 44,
       height: 44,
@@ -401,6 +601,27 @@ const createStyles = (colors: ThemeColors) =>
       backgroundColor: colors.primarySoft,
       alignItems: 'center',
       justifyContent: 'center',
+    },
+    listThumb: { width: 44, height: 44, borderRadius: radius.md, backgroundColor: colors.surface },
+    grid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
+    gridCell: {
+      width: '47%',
+      minHeight: 44,
+      gap: spacing.xs,
+      padding: spacing.md,
+      borderRadius: radius.lg,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.card,
+    },
+    gridThumb: { width: '100%', aspectRatio: 4 / 3, borderRadius: radius.md, backgroundColor: colors.surface },
+    gridIcon: { alignSelf: 'flex-start' },
+    gridTitle: { ...typography.bodyStrong, color: colors.text },
+    preview: {
+      width: '100%',
+      aspectRatio: 4 / 3,
+      borderRadius: radius.md,
+      backgroundColor: colors.surface,
     },
     cardInfo: { flex: 1, gap: 6 },
     cardTitle: { ...typography.bodyStrong, color: colors.text },

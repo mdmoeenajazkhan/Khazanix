@@ -109,44 +109,7 @@ export function buildBaseCatalog(timestamp: string = nowIsoUtc()): Pick<
     },
   ];
 
-  const accounts: Account[] = [
-    {
-      ...createSyncMetadata({ id: BASE_IDS.accBank, updated_at: timestamp, created_by: 'me' }),
-      name: 'HDFC Salary Bank',
-      type: 'bank',
-      institution: 'HDFC Bank',
-      opening_balance: 185000,
-      last4: '4821',
-      is_sample: 0,
-    },
-    {
-      ...createSyncMetadata({ id: BASE_IDS.accCard, updated_at: timestamp, created_by: 'me' }),
-      name: 'ICICI Coral Card',
-      type: 'credit_card',
-      institution: 'ICICI Bank',
-      opening_balance: 0,
-      last4: '9042',
-      is_sample: 0,
-    },
-    {
-      ...createSyncMetadata({ id: BASE_IDS.accUpi, updated_at: timestamp, created_by: 'me' }),
-      name: 'GPay UPI',
-      type: 'upi',
-      institution: 'UPI',
-      opening_balance: 12000,
-      last4: null,
-      is_sample: 0,
-    },
-    {
-      ...createSyncMetadata({ id: BASE_IDS.accCash, updated_at: timestamp, created_by: 'spouse' }),
-      name: 'Wallet Cash',
-      type: 'cash',
-      institution: null,
-      opening_balance: 4500,
-      last4: null,
-      is_sample: 0,
-    },
-  ];
+  const accounts: Account[] = [];
 
   const cat = (
     id: string,
@@ -227,7 +190,65 @@ export function buildBaseCatalog(timestamp: string = nowIsoUtc()): Pick<
   return { households, household_members, accounts, categories };
 }
 
+
+/**
+ * Sample accounts (UI-4/D4): part of opt-in sample data only, flagged
+ * is_sample = 1 so Clear Sample Data removes them too (closes F3 trap).
+ * They are NOT in the base catalog — a fresh install starts with no accounts
+ * until onboarding adds real ones or the user opts into sample data.
+ */
+export function buildSampleAccounts(timestamp: string = nowIsoUtc()): Account[] {
+  const sampleAccounts: Account[] = [
+    {
+      ...createSyncMetadata({ id: BASE_IDS.accBank, updated_at: timestamp, created_by: 'me' }),
+      name: 'HDFC Salary Bank',
+      type: 'bank',
+      institution: 'HDFC Bank',
+      opening_balance: 185000,
+      last4: '4821',
+      is_sample: 1,
+    },
+    {
+      ...createSyncMetadata({ id: BASE_IDS.accCard, updated_at: timestamp, created_by: 'me' }),
+      name: 'ICICI Coral Card',
+      type: 'credit_card',
+      institution: 'ICICI Bank',
+      opening_balance: 0,
+      last4: '9042',
+      is_sample: 1,
+    },
+    {
+      ...createSyncMetadata({ id: BASE_IDS.accUpi, updated_at: timestamp, created_by: 'me' }),
+      name: 'GPay UPI',
+      type: 'upi',
+      institution: 'UPI',
+      opening_balance: 12000,
+      last4: null,
+      is_sample: 1,
+    },
+    {
+      ...createSyncMetadata({ id: BASE_IDS.accCash, updated_at: timestamp, created_by: 'spouse' }),
+      name: 'Wallet Cash',
+      type: 'cash',
+      institution: null,
+      opening_balance: 4500,
+      last4: null,
+      is_sample: 1,
+    },
+  ];
+  return sampleAccounts;
+}
+
+/** Exact seed identity of each sample account, for safe reflagging (UI-4). */
+export const SAMPLE_ACCOUNT_SPECS = [
+  { id: BASE_IDS.accBank, name: 'HDFC Salary Bank', type: 'bank', institution: 'HDFC Bank', opening_balance: 185000, last4: '4821' },
+  { id: BASE_IDS.accCard, name: 'ICICI Coral Card', type: 'credit_card', institution: 'ICICI Bank', opening_balance: 0, last4: '9042' },
+  { id: BASE_IDS.accUpi, name: 'GPay UPI', type: 'upi', institution: 'UPI', opening_balance: 12000, last4: null },
+  { id: BASE_IDS.accCash, name: 'Wallet Cash', type: 'cash', institution: null, opening_balance: 4500, last4: null },
+] as const;
+
 export function buildSampleData(referenceDate: Date = new Date()): {
+  accounts: Account[];
   transactions: Transaction[];
   recurring_renewals: RecurringRenewal[];
   attachments: Attachment[];
@@ -529,7 +550,7 @@ export function buildSampleData(referenceDate: Date = new Date()): {
     },
   ];
 
-  return { transactions, recurring_renewals, attachments };
+  return { accounts: buildSampleAccounts(ts), transactions, recurring_renewals, attachments };
 }
 
 /**

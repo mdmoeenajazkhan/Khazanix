@@ -15,7 +15,13 @@ import {
   type RecurringRenewal,
   type Transaction,
 } from '../types/domain';
-import { advanceRenewalDueDate, applyTransactionUpdate } from '../utils/finance';
+import {
+  advanceRenewalDueDate,
+  applyAttachmentUpdate,
+  applyRenewalUpdate,
+  applyTransactionUpdate,
+} from '../utils/finance';
+import { resolveOnboardingFlag, sampleAccountsToReflag } from '../utils/onboarding';
 import { normalizeThemePreference } from '../utils/themePreference';
 import { generateId } from '../utils/id';
 import { createSyncMetadata, nowIsoUtc, resolveLastWriteWins } from '../utils/sync';
@@ -26,19 +32,22 @@ import type {
   CreateTransactionInput,
   KhazanixRepository,
   MarkRenewalPaidOptions,
+  UpdateAttachmentInput,
+  UpdateRenewalInput,
   UpdateTransactionInput,
 } from './repository';
 import { MIGRATIONS } from './schema';
-import { BASE_IDS, buildBaseCatalog, buildSampleData } from './seedData';
+import { buildBaseCatalog, buildSampleData } from './seedData';
 
 const DB_NAME = 'khazanix.db';
 const PREFS_KEY = 'khazanix.device_prefs.v1';
 
 const DEFAULT_PREFS: DevicePreferences = {
-  last_used_account_id: BASE_IDS.accBank,
+  last_used_account_id: null,
   active_member_key: 'me',
   biometric_lock_enabled: false,
   has_initialized_seed: false,
+  has_completed_onboarding: false,
   theme_preference: 'system',
 };
 
@@ -67,16 +76,19 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
       this.db = db;
 
       await this.ensureBaseCatalog(db);
+      await this.reflagKnownSampleAccounts(db);
 
-      const prefs = await this.getPreferences();
-      if (!prefs.has_initialized_seed) {
-        const txCount = await db.getFirstAsync<{ count: number }>(
-          'SELECT COUNT(*) as count FROM transactions'
-        );
-        if ((txCount?.count ?? 0) === 0) {
-          await this.loadSampleDataInternal(db);
-        }
-        await this.updatePreferences({ has_initialized_seed: true });
+      // UI-4/D4: sample data is opt-in during onboarding — never pre-loaded.
+      // Existing installs (pre-UI-4 prefs or any data) are marked onboarded
+      // and are never forced through setup.
+      const storedPrefs = await this.readStoredPreferences();
+      const snapshot = await this.getSnapshot();
+      const onboarded = resolveOnboardingFlag(storedPrefs, snapshot);
+      if (!storedPrefs || storedPrefs.has_completed_onboarding !== onboarded || !storedPrefs.has_initialized_seed) {
+        await this.updatePreferences({
+          has_initialized_seed: true,
+          has_completed_onboarding: onboarded,
+        });
       }
     })();
 
@@ -113,8 +125,9 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
     await db.withExclusiveTransactionAsync(async (txn) => {
       // Categories merge on every launch (INSERT OR IGNORE by stable id) so
       // catalog additions reach existing installs without duplication.
-      // Household/members/accounts seed first-run only, so user deletions
-      // of accounts are never resurrected.
+      // Household/members seed first-run only. Accounts are never seeded
+      // here (UI-4/D4): real accounts come from onboarding/Settings,
+      // sample accounts only via opt-in loadSampleData.
       if (!isFirstRun) {
         for (const c of catalog.categories) {
           await txn.runAsync(
@@ -216,6 +229,27 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
         );
       }
     });
+  }
+
+  private async readStoredPreferences(): Promise<Partial<DevicePreferences> | null> {
+    try {
+      const raw = await Storage.getItemAsync(PREFS_KEY);
+      return raw ? (JSON.parse(raw) as Partial<DevicePreferences>) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** UI-4 migration: reflag provably-sample seed accounts (see onboarding.ts). */
+  private async reflagKnownSampleAccounts(db: SQLite.SQLiteDatabase): Promise<void> {
+    const [accounts, transactions, recurring_renewals] = await Promise.all([
+      db.getAllAsync<Account>('SELECT * FROM accounts'),
+      db.getAllAsync<Transaction>('SELECT * FROM transactions'),
+      db.getAllAsync<RecurringRenewal>('SELECT * FROM recurring_renewals'),
+    ]);
+    for (const id of sampleAccountsToReflag({ accounts, transactions, recurring_renewals })) {
+      await db.runAsync('UPDATE accounts SET is_sample = 1 WHERE id = ?', [id]);
+    }
   }
 
   async getSnapshot(): Promise<DatabaseSnapshot> {
@@ -525,7 +559,8 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
       );
 
       if (options.createTransaction) {
-        const accountId = options.accountId ?? renewal.account_id ?? BASE_IDS.accBank;
+        const accountId = options.accountId ?? renewal.account_id;
+        if (!accountId) throw new Error('Choose an account to record this payment from.');
         const txId = generateId();
         await txn.runAsync(
           `INSERT INTO transactions (
@@ -559,6 +594,53 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
   async softDeleteRenewal(id: string): Promise<void> {
     const db = await this.getDb();
     await db.runAsync('UPDATE recurring_renewals SET is_deleted = 1, updated_at = ? WHERE id = ?', [
+      nowIsoUtc(),
+      id,
+    ]);
+  }
+
+  async updateRenewal(input: UpdateRenewalInput): Promise<RecurringRenewal> {
+    const db = await this.getDb();
+    const existing = await db.getFirstAsync<RecurringRenewal>(
+      'SELECT * FROM recurring_renewals WHERE id = ? LIMIT 1',
+      [input.id]
+    );
+    if (!existing) throw new Error('Renewal not found.');
+    const updated = applyRenewalUpdate(
+      existing,
+      {
+        title: input.title,
+        category_id: input.category_id,
+        account_id: input.account_id ?? null,
+        amount: input.amount,
+        frequency: input.frequency,
+        next_due_date: input.next_due_date,
+        auto_debit: input.auto_debit ?? existing.auto_debit === 1,
+        provider: input.provider ?? null,
+        policy_number: input.policy_number ?? null,
+        notes: input.notes ?? null,
+        visibility: input.visibility ?? existing.visibility,
+      },
+      nowIsoUtc()
+    );
+    await db.runAsync(
+      `UPDATE recurring_renewals
+       SET title = ?, category_id = ?, account_id = ?, amount = ?, frequency = ?,
+           next_due_date = ?, auto_debit = ?, provider = ?, policy_number = ?,
+           notes = ?, visibility = ?, updated_at = ?
+       WHERE id = ?`,
+      [
+        updated.title, updated.category_id, updated.account_id, updated.amount,
+        updated.frequency, updated.next_due_date, updated.auto_debit, updated.provider,
+        updated.policy_number, updated.notes, updated.visibility, updated.updated_at, updated.id,
+      ]
+    );
+    return updated;
+  }
+
+  async restoreRenewal(id: string): Promise<void> {
+    const db = await this.getDb();
+    await db.runAsync('UPDATE recurring_renewals SET is_deleted = 0, updated_at = ? WHERE id = ?', [
       nowIsoUtc(),
       id,
     ]);
@@ -622,11 +704,71 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
     ]);
   }
 
+  async updateAttachment(input: UpdateAttachmentInput): Promise<Attachment> {
+    const db = await this.getDb();
+    const existing = await db.getFirstAsync<Attachment>(
+      'SELECT * FROM attachments WHERE id = ? LIMIT 1',
+      [input.id]
+    );
+    if (!existing) throw new Error('Vault item not found.');
+    const updated = applyAttachmentUpdate(
+      existing,
+      {
+        title: input.title,
+        attachment_type: input.attachment_type,
+        linked_entity_type: input.linked_entity_type ?? null,
+        linked_entity_id: input.linked_entity_id ?? null,
+        file_name: input.file_name ?? null,
+        mime_type: input.mime_type ?? null,
+        local_file_uri: input.local_file_uri ?? null,
+        provider: input.provider ?? null,
+        policy_number: input.policy_number ?? null,
+        notes: input.notes ?? null,
+        visibility: input.visibility ?? existing.visibility,
+      },
+      nowIsoUtc()
+    );
+    await db.runAsync(
+      `UPDATE attachments
+       SET title = ?, attachment_type = ?, linked_entity_type = ?, linked_entity_id = ?,
+           file_name = ?, mime_type = ?, local_file_uri = ?, provider = ?,
+           policy_number = ?, notes = ?, visibility = ?, updated_at = ?
+       WHERE id = ?`,
+      [
+        updated.title, updated.attachment_type, updated.linked_entity_type,
+        updated.linked_entity_id, updated.file_name, updated.mime_type,
+        updated.local_file_uri, updated.provider, updated.policy_number,
+        updated.notes, updated.visibility, updated.updated_at, updated.id,
+      ]
+    );
+    return updated;
+  }
+
+  async restoreAttachment(id: string): Promise<void> {
+    const db = await this.getDb();
+    await db.runAsync('UPDATE attachments SET is_deleted = 0, updated_at = ? WHERE id = ?', [
+      nowIsoUtc(),
+      id,
+    ]);
+  }
+
   private async loadSampleDataInternal(db: SQLite.SQLiteDatabase): Promise<void> {
     await this.ensureBaseCatalog(db);
     const sample = buildSampleData();
 
     await db.withExclusiveTransactionAsync(async (txn) => {
+      for (const a of sample.accounts) {
+        await txn.runAsync(
+          `INSERT OR IGNORE INTO accounts (
+            id, household_id, created_by, updated_at, is_deleted, visibility,
+            name, type, institution, opening_balance, last4, is_sample
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            a.id, a.household_id, a.created_by, a.updated_at, a.is_deleted, a.visibility,
+            a.name, a.type, a.institution, a.opening_balance, a.last4, a.is_sample,
+          ]
+        );
+      }
       for (const r of sample.recurring_renewals) {
         await txn.runAsync(
           `INSERT OR REPLACE INTO recurring_renewals (
@@ -719,15 +861,22 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
   async loadSampleData(): Promise<void> {
     const db = await this.getDb();
     await this.loadSampleDataInternal(db);
+    await this.reflagKnownSampleAccounts(db);
   }
 
   async clearSampleData(): Promise<void> {
     const db = await this.getDb();
     await db.withExclusiveTransactionAsync(async (txn) => {
-      // Remove demo records only; preserve household profile, accounts, and nested category tree.
+      // Purge demo records incl. sample accounts (F3). A sample account
+      // still referenced by a remaining user record is kept, never orphaned.
       await txn.runAsync('DELETE FROM attachments WHERE is_sample = 1');
       await txn.runAsync('DELETE FROM transactions WHERE is_sample = 1');
       await txn.runAsync('DELETE FROM recurring_renewals WHERE is_sample = 1');
+      await txn.runAsync(
+        `DELETE FROM accounts WHERE is_sample = 1
+         AND id NOT IN (SELECT account_id FROM transactions)
+         AND id NOT IN (SELECT account_id FROM recurring_renewals WHERE account_id IS NOT NULL)`
+      );
     });
   }
 

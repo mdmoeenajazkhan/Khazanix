@@ -62,6 +62,7 @@ export function DashboardScreen({ onOpenSettings, onQuickAdd, onOpenLedgerCatego
     currencySymbol,
     currencyCode,
     hasSampleData,
+    clearSampleData,
     getMemberLabel,
   } = useAppData();
   const { colors } = useTheme();
@@ -139,9 +140,15 @@ export function DashboardScreen({ onOpenSettings, onQuickAdd, onOpenLedgerCatego
       {hasSampleData ? (
         <View style={styles.sampleBanner}>
           <Ionicons name="sparkles-outline" size={16} color={colors.warning} />
-          <Text style={styles.sampleBannerText}>
-            Showing sample data. Clear anytime in Settings.
-          </Text>
+          <Text style={styles.sampleBannerText}>Showing sample data.</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Remove sample data"
+            onPress={() => void clearSampleData()}
+            style={({ pressed }) => [styles.sampleClear, pressed && styles.pressed]}
+          >
+            <Text style={styles.sampleClearText}>Remove</Text>
+          </Pressable>
         </View>
       ) : null}
 
@@ -438,7 +445,6 @@ export function DashboardScreen({ onOpenSettings, onQuickAdd, onOpenLedgerCatego
 const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     flex: { flex: 1 },
-    pressed: { opacity: 0.7 },
     sampleBanner: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -451,6 +457,9 @@ const createStyles = (colors: ThemeColors) =>
       paddingVertical: spacing.sm,
     },
     sampleBannerText: { ...typography.caption, color: colors.warning, fontWeight: '600', flex: 1 },
+    sampleClear: { minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.sm },
+    sampleClearText: { ...typography.caption, color: colors.warning, fontWeight: '700' },
+    pressed: { opacity: 0.7 },
     periodRow: { gap: spacing.sm, paddingVertical: spacing.xs },
     customCard: { gap: spacing.md },
     customHint: { ...typography.caption, color: colors.warning, fontWeight: '600' },

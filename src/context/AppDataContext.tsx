@@ -7,6 +7,8 @@ import type {
   CreateRenewalInput,
   CreateTransactionInput,
   MarkRenewalPaidOptions,
+  UpdateAttachmentInput,
+  UpdateRenewalInput,
   UpdateTransactionInput,
 } from '../db/repository';
 import {
@@ -41,6 +43,7 @@ const DEFAULT_PREFS: DevicePreferences = {
   active_member_key: 'me',
   biometric_lock_enabled: false,
   has_initialized_seed: false,
+  has_completed_onboarding: false,
   theme_preference: 'system',
 };
 
@@ -72,10 +75,14 @@ interface AppDataContextValue {
   deleteTransaction: (id: string) => Promise<void>;
   restoreTransaction: (id: string) => Promise<void>;
   createRenewal: (input: CreateRenewalInput) => Promise<RecurringRenewal>;
+  updateRenewal: (input: UpdateRenewalInput) => Promise<void>;
   markRenewalPaid: (options: MarkRenewalPaidOptions) => Promise<void>;
   deleteRenewal: (id: string) => Promise<void>;
+  restoreRenewal: (id: string) => Promise<void>;
   createAttachment: (input: CreateAttachmentInput) => Promise<Attachment>;
+  updateAttachment: (input: UpdateAttachmentInput) => Promise<void>;
   deleteAttachment: (id: string) => Promise<void>;
+  restoreAttachment: (id: string) => Promise<void>;
   loadSampleData: () => Promise<void>;
   clearSampleData: () => Promise<void>;
   importBackup: (payload: BackupPayload) => Promise<{ mergedCount: number }>;
@@ -97,6 +104,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     ]);
     setSnapshot(nextSnapshot);
     setPrefs(nextPrefs);
+    setError(null);
   }, []);
 
   useEffect(() => {
@@ -157,10 +165,11 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
 
   const hasSampleData = useMemo(
     () =>
+      accounts.some((a) => a.is_sample === 1) ||
       transactions.some((t) => t.is_sample === 1) ||
       renewals.some((r) => r.is_sample === 1) ||
       attachments.some((a) => a.is_sample === 1),
-    [transactions, renewals, attachments]
+    [accounts, transactions, renewals, attachments]
   );
 
   const getMemberLabel = useCallback(
@@ -240,6 +249,14 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         await repository.softDeleteRenewal(id);
         await refresh();
       },
+      updateRenewal: async (input) => {
+        await repository.updateRenewal(input);
+        await refresh();
+      },
+      restoreRenewal: async (id) => {
+        await repository.restoreRenewal(id);
+        await refresh();
+      },
       createAttachment: async (input) => {
         const att = await repository.createAttachment(input);
         await refresh();
@@ -247,6 +264,14 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       },
       deleteAttachment: async (id) => {
         await repository.softDeleteAttachment(id);
+        await refresh();
+      },
+      updateAttachment: async (input) => {
+        await repository.updateAttachment(input);
+        await refresh();
+      },
+      restoreAttachment: async (id) => {
+        await repository.restoreAttachment(id);
         await refresh();
       },
       loadSampleData: async () => {

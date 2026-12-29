@@ -13,11 +13,13 @@ import {
   frequencyLabel,
   getCategoryDisplayName,
   monthlyReserveForRenewal,
+  reserveProgressForRenewal,
   todayIsoDate,
 } from '../utils/finance';
 import { Button } from './Button';
 import { Chip } from './Chip';
-import { Avatar, ListRow, MoneyText } from './ListRow';
+import { Avatar, ListRow, MoneyText, ProgressBar } from './ListRow';
+import { RenewalFormSheet } from './RenewalFormSheet';
 import { BottomSheet } from './Screen';
 import { useToast } from './Toast';
 import { QuickAddModal } from './QuickAddModal';
@@ -34,8 +36,8 @@ function DetailLine({ label, value }: { label: string; value: string }) {
 }
 
 /**
- * Renewal detail (UI-2): key fields + Mark as Paid reusing the existing
- * repository flow. Editing arrives in UI-4.
+ * Renewal detail: key fields, reserve progress, Mark as Paid and Edit
+ * (UI-4) reusing the shared renewal form sheet.
  */
 export function RenewalDetailSheet({
   renewal,
@@ -52,6 +54,7 @@ export function RenewalDetailSheet({
   const [createTx, setCreateTx] = useState(true);
   const [accountId, setAccountId] = useState('');
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
   const categoryMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
   const fmt = (value: number) => formatCurrency(value, currencySymbol, currencyCode);
 
@@ -86,8 +89,11 @@ export function RenewalDetailSheet({
   const dueLabel =
     days < 0 ? `${Math.abs(days)} days overdue` : days === 0 ? 'Due today' : `Due in ${days} days`;
 
+  const progress = renewal ? reserveProgressForRenewal(renewal) : null;
+
   return (
-    <BottomSheet visible={Boolean(renewal)} title={renewal?.title ?? 'Renewal'} onClose={onClose}>
+    <>
+    <BottomSheet visible={Boolean(renewal) && !editing} title={renewal?.title ?? 'Renewal'} onClose={onClose}>
       {renewal ? (
         <>
           <View style={styles.amountRow}>
@@ -106,6 +112,17 @@ export function RenewalDetailSheet({
             label="Set aside"
             value={`${fmt(monthlyReserveForRenewal(renewal))} each month`}
           />
+          {progress ? (
+            <>
+              <ProgressBar
+                fraction={progress.fraction}
+                accessibilityLabel={`${fmt(progress.setAside)} of ${fmt(progress.target)} set aside`}
+              />
+              <Text style={styles.notes}>
+                {fmt(progress.setAside)} of {fmt(progress.target)} set aside
+              </Text>
+            </>
+          ) : null}
           <DetailLine
             label="Category"
             value={getCategoryDisplayName(renewal.category_id, categoryMap)}
@@ -154,6 +171,13 @@ export function RenewalDetailSheet({
             </>
           ) : null}
           <Button
+            label="Edit renewal"
+            variant="secondary"
+            icon="create-outline"
+            accessibilityLabel={`Edit ${renewal.title}`}
+            onPress={() => setEditing(true)}
+          />
+          <Button
             label={busy ? 'Saving…' : 'Mark as Paid'}
             icon="checkmark-circle-outline"
             accessibilityLabel={`Mark ${renewal.title} as paid`}
@@ -162,6 +186,16 @@ export function RenewalDetailSheet({
         </>
       ) : null}
     </BottomSheet>
+    <RenewalFormSheet
+      key={renewal?.id ?? 'none'}
+      visible={editing && Boolean(renewal)}
+      editing={renewal}
+      onClose={() => {
+        setEditing(false);
+        onClose();
+      }}
+    />
+    </>
   );
 }
 

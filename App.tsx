@@ -15,11 +15,12 @@ import { MIN_TOUCH_TARGET, radius, spacing, typography, type ThemeColors } from 
 import { AppDataProvider, useAppData } from './src/context/AppDataContext';
 import { ThemeProvider, useTheme, useThemedStyles } from './src/context/ThemeContext';
 import { DashboardScreen } from './src/screens/DashboardScreen';
+import { OnboardingScreen } from './src/screens/OnboardingScreen';
 import { RenewalsScreen } from './src/screens/RenewalsScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 import { TransactionsScreen } from './src/screens/TransactionsScreen';
 import { VaultScreen } from './src/screens/VaultScreen';
-import { promptBiometricAuth } from './src/services/biometricService';
+import { getBiometricStatus, promptBiometricAuth } from './src/services/biometricService';
 import { overdueRenewalCount } from './src/utils/finance';
 
 const Tab = createBottomTabNavigator();
@@ -119,12 +120,13 @@ function CentrePlusTabBar({
 }
 
 function AppShell() {
-  const { loading, error, prefs, household, members, renewals, scope } = useAppData();
+  const { loading, error, prefs, household, members, renewals, scope, refresh } = useAppData();
   const { colors, scheme } = useTheme();
   const styles = useThemedStyles(createStyles);
   const [hasUnlockedThisSession, setHasUnlockedThisSession] = useState(false);
   const promptedRef = useRef(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [biometricLabel, setBiometricLabel] = useState('Device Biometrics');
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [renewalAddToken, setRenewalAddToken] = useState(0);
@@ -135,6 +137,17 @@ function AppShell() {
 
   const isLocked = !loading && prefs.biometric_lock_enabled && !hasUnlockedThisSession;
   const overdueCount = useMemo(() => overdueRenewalCount(renewals, new Date(), scope), [renewals, scope]);
+
+  useEffect(() => {
+    if (!isLocked) return;
+    let active = true;
+    void getBiometricStatus().then((status) => {
+      if (active) setBiometricLabel(status.label);
+    });
+    return () => {
+      active = false;
+    };
+  }, [isLocked]);
 
   useEffect(() => {
     if (!isLocked || promptedRef.current) return;
@@ -186,8 +199,20 @@ function AppShell() {
           Khazanix could not open the records stored on this device.
         </Text>
         <Text style={styles.detailText}>Details: {error}</Text>
+        <Button
+          label="Try again"
+          icon="refresh-outline"
+          accessibilityLabel="Retry loading your records"
+          onPress={() => void refresh()}
+        />
       </View>
     );
+  }
+
+  // UI-4/D4: first-run onboarding. Existing installs are marked onboarded
+  // during initialize(), so they never see this gate.
+  if (!prefs.has_completed_onboarding) {
+    return <OnboardingScreen />;
   }
 
   if (isLocked) {
@@ -197,14 +222,19 @@ function AppShell() {
         <Text style={styles.centerTitle}>{household?.name ?? 'Khazanix'} is locked</Text>
         <View style={styles.memberRow}>
           {members.map((member) => (
-            <Avatar key={member.id} name={member.display_name} memberKey={member.member_key} />
+            <View key={member.id} style={styles.memberWrap}>
+              <Avatar name={member.display_name} memberKey={member.member_key} />
+              <Text style={styles.memberName}>{member.display_name}</Text>
+            </View>
           ))}
         </View>
-        <Text style={styles.centerText}>Unlock to see your family finance records.</Text>
+        <Text style={styles.centerText}>
+          Unlock with {biometricLabel} to see your family finance records.
+        </Text>
         <Button
-          label="Unlock"
+          label={`Unlock with ${biometricLabel}`}
           icon="lock-open-outline"
-          accessibilityLabel="Unlock Khazanix"
+          accessibilityLabel={`Unlock Khazanix with ${biometricLabel}`}
           onPress={() => {
             void promptBiometricAuth('Unlock Khazanix').then((res) => {
               if (res.success) setHasUnlockedThisSession(true);
@@ -356,7 +386,9 @@ const createStyles = (colors: ThemeColors) =>
     centerTitle: { ...typography.title, color: colors.text, textAlign: 'center' },
     centerText: { ...typography.body, color: colors.textMuted, textAlign: 'center' },
     detailText: { ...typography.caption, color: colors.textMuted, textAlign: 'center' },
-    memberRow: { flexDirection: 'row', gap: spacing.sm },
+    memberRow: { flexDirection: 'row', gap: spacing.md },
+    memberWrap: { alignItems: 'center', gap: spacing.xs },
+    memberName: { ...typography.caption, color: colors.textMuted },
     settingsOverlay: {
       position: 'absolute',
       top: 0,

@@ -11,9 +11,18 @@ import {
 } from '../types/domain';
 import {
   advanceRenewalDueDate,
+  applyAttachmentRestore,
+  applyAttachmentUpdate,
+  applyRenewalRestore,
+  applyRenewalUpdate,
   applyTransactionRestore,
   applyTransactionUpdate,
 } from '../utils/finance';
+import {
+  resolveOnboardingFlag,
+  sampleAccountsToPurge,
+  sampleAccountsToReflag,
+} from '../utils/onboarding';
 import { normalizeThemePreference } from '../utils/themePreference';
 import { generateId } from '../utils/id';
 import { createSyncMetadata, mergeRecordsLww, nowIsoUtc } from '../utils/sync';
@@ -24,18 +33,21 @@ import type {
   CreateTransactionInput,
   KhazanixRepository,
   MarkRenewalPaidOptions,
+  UpdateAttachmentInput,
+  UpdateRenewalInput,
   UpdateTransactionInput,
 } from './repository';
-import { BASE_IDS, buildBaseCatalog, buildSampleData, mergeBaseCategories } from './seedData';
+import { buildBaseCatalog, buildSampleData, mergeBaseCategories } from './seedData';
 
 const SNAPSHOT_STORAGE_KEY = 'khazanix.web.snapshot.v1';
 const PREFS_STORAGE_KEY = 'khazanix.web.prefs.v1';
 
 const DEFAULT_PREFS: DevicePreferences = {
-  last_used_account_id: BASE_IDS.accBank,
+  last_used_account_id: null,
   active_member_key: 'me',
   biometric_lock_enabled: false,
   has_initialized_seed: false,
+  has_completed_onboarding: false,
   theme_preference: 'system',
 };
 
@@ -76,21 +88,28 @@ export class WebKhazanixRepository implements KhazanixRepository {
         this.snapshot = JSON.parse(raw) as DatabaseSnapshot;
         // Catalog additions reach existing installs, idempotently (UI-3).
         const merged = mergeBaseCategories(this.snapshot.categories);
-        if (merged !== this.snapshot.categories) {
-          this.snapshot.categories = merged;
-          this.persist();
+        let dirty = merged !== this.snapshot.categories;
+        this.snapshot.categories = merged;
+        // UI-4 migration: reflag provably-sample seed accounts.
+        for (const id of sampleAccountsToReflag(this.snapshot)) {
+          const account = this.snapshot.accounts.find((a) => a.id === id);
+          if (account) { account.is_sample = 1; dirty = true; }
         }
+        if (dirty) this.persist();
         return this.snapshot;
       } catch {
         // Fall through to clean initialization
       }
     }
 
+    // UI-4/D4: fresh install gets the base catalog only — sample data is
+    // opt-in during onboarding, never silently pre-loaded.
     const base = buildBaseCatalog();
-    const sample = buildSampleData();
     this.snapshot = {
       ...base,
-      ...sample,
+      transactions: [],
+      recurring_renewals: [],
+      attachments: [],
     };
     this.persist();
     return this.snapshot;
@@ -103,10 +122,20 @@ export class WebKhazanixRepository implements KhazanixRepository {
   }
 
   async initialize(): Promise<void> {
-    this.ensureSnapshot();
-    const prefs = await this.getPreferences();
-    if (!prefs.has_initialized_seed) {
-      await this.updatePreferences({ has_initialized_seed: true });
+    const snapshot = this.ensureSnapshot();
+    const rawPrefs = readStorage(PREFS_STORAGE_KEY);
+    let storedPrefs: Partial<DevicePreferences> | null = null;
+    try {
+      storedPrefs = rawPrefs ? (JSON.parse(rawPrefs) as Partial<DevicePreferences>) : null;
+    } catch {
+      storedPrefs = null;
+    }
+    const onboarded = resolveOnboardingFlag(storedPrefs, snapshot);
+    if (!storedPrefs || storedPrefs.has_completed_onboarding !== onboarded || !storedPrefs.has_initialized_seed) {
+      await this.updatePreferences({
+        has_initialized_seed: true,
+        has_completed_onboarding: onboarded,
+      });
     }
   }
 
@@ -288,6 +317,9 @@ export class WebKhazanixRepository implements KhazanixRepository {
     const snap = this.ensureSnapshot();
     const renewal = snap.recurring_renewals.find((r) => r.id === options.renewalId);
     if (!renewal) throw new Error('Renewal not found.');
+    if (options.createTransaction && !options.accountId && !renewal.account_id) {
+      throw new Error('Choose an account to record this payment from.');
+    }
 
     const ts = nowIsoUtc();
     renewal.last_paid_at = options.paidDate;
@@ -302,7 +334,7 @@ export class WebKhazanixRepository implements KhazanixRepository {
           visibility: renewal.visibility,
           updated_at: ts,
         }),
-        account_id: options.accountId ?? renewal.account_id ?? BASE_IDS.accBank,
+        account_id: options.accountId ?? renewal.account_id ?? '',
         category_id: renewal.category_id,
         type: 'expense',
         amount: renewal.amount,
@@ -323,6 +355,41 @@ export class WebKhazanixRepository implements KhazanixRepository {
     if (!target) return;
     target.is_deleted = 1;
     target.updated_at = nowIsoUtc();
+    this.persist();
+  }
+
+  async updateRenewal(input: UpdateRenewalInput): Promise<RecurringRenewal> {
+    const snap = this.ensureSnapshot();
+    const index = snap.recurring_renewals.findIndex((r) => r.id === input.id);
+    if (index < 0) throw new Error('Renewal not found.');
+    const existing = snap.recurring_renewals[index];
+    const updated = applyRenewalUpdate(
+      existing,
+      {
+        title: input.title,
+        category_id: input.category_id,
+        account_id: input.account_id ?? null,
+        amount: input.amount,
+        frequency: input.frequency,
+        next_due_date: input.next_due_date,
+        auto_debit: input.auto_debit ?? existing.auto_debit === 1,
+        provider: input.provider ?? null,
+        policy_number: input.policy_number ?? null,
+        notes: input.notes ?? null,
+        visibility: input.visibility ?? existing.visibility,
+      },
+      nowIsoUtc()
+    );
+    snap.recurring_renewals[index] = updated;
+    this.persist();
+    return updated;
+  }
+
+  async restoreRenewal(id: string): Promise<void> {
+    const snap = this.ensureSnapshot();
+    const index = snap.recurring_renewals.findIndex((r) => r.id === id);
+    if (index < 0) return;
+    snap.recurring_renewals[index] = applyRenewalRestore(snap.recurring_renewals[index], nowIsoUtc());
     this.persist();
   }
 
@@ -360,9 +427,51 @@ export class WebKhazanixRepository implements KhazanixRepository {
     this.persist();
   }
 
+  async updateAttachment(input: UpdateAttachmentInput): Promise<Attachment> {
+    const snap = this.ensureSnapshot();
+    const index = snap.attachments.findIndex((a) => a.id === input.id);
+    if (index < 0) throw new Error('Vault item not found.');
+    const existing = snap.attachments[index];
+    const updated = applyAttachmentUpdate(
+      existing,
+      {
+        title: input.title,
+        attachment_type: input.attachment_type,
+        linked_entity_type: input.linked_entity_type ?? null,
+        linked_entity_id: input.linked_entity_id ?? null,
+        file_name: input.file_name ?? null,
+        mime_type: input.mime_type ?? null,
+        local_file_uri: input.local_file_uri ?? null,
+        provider: input.provider ?? null,
+        policy_number: input.policy_number ?? null,
+        notes: input.notes ?? null,
+        visibility: input.visibility ?? existing.visibility,
+      },
+      nowIsoUtc()
+    );
+    snap.attachments[index] = updated;
+    this.persist();
+    return updated;
+  }
+
+  async restoreAttachment(id: string): Promise<void> {
+    const snap = this.ensureSnapshot();
+    const index = snap.attachments.findIndex((a) => a.id === id);
+    if (index < 0) return;
+    snap.attachments[index] = applyAttachmentRestore(snap.attachments[index], nowIsoUtc());
+    this.persist();
+  }
+
   async loadSampleData(): Promise<void> {
     const snap = this.ensureSnapshot();
     const sample = buildSampleData();
+    // Sample accounts: add missing only, never overwrite a user's account.
+    const knownAccounts = new Set(snap.accounts.map((a) => a.id));
+    snap.accounts = [...snap.accounts, ...sample.accounts.filter((a) => !knownAccounts.has(a.id))];
+    for (const id of sampleAccountsToReflag(snap)) {
+      const account = snap.accounts.find((a) => a.id === id);
+      if (account) account.is_sample = 1;
+    }
     snap.recurring_renewals = mergeRecordsLww(snap.recurring_renewals, sample.recurring_renewals);
     snap.transactions = mergeRecordsLww(snap.transactions, sample.transactions);
     snap.attachments = mergeRecordsLww(snap.attachments, sample.attachments);
@@ -374,6 +483,8 @@ export class WebKhazanixRepository implements KhazanixRepository {
     snap.attachments = snap.attachments.filter((a) => a.is_sample !== 1);
     snap.transactions = snap.transactions.filter((t) => t.is_sample !== 1);
     snap.recurring_renewals = snap.recurring_renewals.filter((r) => r.is_sample !== 1);
+    const purge = new Set(sampleAccountsToPurge(snap));
+    snap.accounts = snap.accounts.filter((a) => !purge.has(a.id));
     this.persist();
   }
 
