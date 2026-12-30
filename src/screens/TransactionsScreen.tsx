@@ -13,6 +13,7 @@ import { RecurringSheet } from '../components/RecurringSheet';
 import { allTags, dueTemplates, isSplit, tagTotals } from '../utils/ledger';
 import { AppHeader, BottomSheet, Screen } from '../components/Screen';
 import { ScopeToggle } from '../components/ScopeToggle';
+import { WorkspaceSwitcher } from '../components/WorkspaceSwitcher';
 import { useToast } from '../components/Toast';
 import { Badge, EmptyState } from '../components/UiPrimitives';
 import { radius, spacing, typography, type ThemeColors } from '../constants/theme';
@@ -131,6 +132,7 @@ export function TransactionsScreen({
         subtitle="Tap an entry for details · long-press for actions"
         right={<SettingsAvatarButton onPress={onOpenSettings} />}
       />
+      <WorkspaceSwitcher />
       <ScopeToggle />
       <View style={styles.searchRow}>
         <View style={styles.searchFlex}>

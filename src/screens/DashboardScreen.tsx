@@ -14,6 +14,7 @@ import { SettingsAvatarButton } from '../components/HeaderActions';
 import { Avatar, ListRow, MoneyText, ProgressBar, RowChevron, Skeleton } from '../components/ListRow';
 import { AppHeader, Screen } from '../components/Screen';
 import { ScopeToggle } from '../components/ScopeToggle';
+import { WorkspaceSwitcher } from '../components/WorkspaceSwitcher';
 import { Badge, Card, EmptyState, SectionHeader } from '../components/UiPrimitives';
 import { radius, spacing, typography, type ThemeColors } from '../constants/theme';
 import { useAppData } from '../context/AppDataContext';
@@ -173,9 +174,10 @@ export function DashboardScreen({ onOpenSettings, onQuickAdd, onOpenLedgerCatego
     <Screen>
       <AppHeader
         title={household?.name ?? 'Family Finance'}
-        subtitle="Stored on this device"
+        subtitle={household && household.workspace_type !== 'household' ? `${household.workspace_type === 'company' ? 'Company' : 'Group'} workspace · stored on this device` : 'Stored on this device'}
         right={<SettingsAvatarButton onPress={onOpenSettings} />}
       />
+      <WorkspaceSwitcher />
       <ScopeToggle />
       {hasSampleData ? (
         <View style={styles.sampleBanner}>

@@ -560,6 +560,28 @@ export const MIGRATIONS: Migration[] = [
       UPDATE household_members SET is_placeholder = 0 WHERE role = 'owner' OR auth_user_id IS NOT NULL;
     `,
   },
+  {
+    version: 8,
+    name: '008_workspaces',
+    // #35 (ADR-003): households become workspaces. Additive only — the
+    // existing household row becomes the first workspace (type household,
+    // active) and every domain row already carries its id as
+    // household_id, so no data row is rewritten and nothing can be lost.
+    // household_members.person_id links the same person across
+    // workspaces; existing members are their own person until linked.
+    sql: `
+      ALTER TABLE households ADD COLUMN workspace_type TEXT NOT NULL DEFAULT 'household'
+        CHECK (workspace_type IN ('household', 'group', 'company'));
+      ALTER TABLE households ADD COLUMN icon TEXT NOT NULL DEFAULT 'home-outline';
+      ALTER TABLE households ADD COLUMN status TEXT NOT NULL DEFAULT 'active'
+        CHECK (status IN ('active', 'archived'));
+      ALTER TABLE households ADD COLUMN archived_at TEXT;
+      ALTER TABLE household_members ADD COLUMN person_id TEXT;
+      UPDATE household_members SET person_id = id WHERE person_id IS NULL;
+      CREATE INDEX IF NOT EXISTS idx_members_person ON household_members (person_id);
+      CREATE INDEX IF NOT EXISTS idx_households_status ON households (status, is_deleted);
+    `,
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

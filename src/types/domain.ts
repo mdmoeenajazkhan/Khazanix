@@ -10,6 +10,9 @@ export type MemberStatus = 'active' | 'removed';
 /** Device-only appearance choice (DESIGN.md §4.1); never synced. */
 export type ThemePreference = 'system' | 'light' | 'dark';
 export type Visibility = 'shared' | 'private';
+/** Workspace kind (#35): drives defaults/templates/copy, same engine. */
+export type WorkspaceType = 'household' | 'group' | 'company';
+export type WorkspaceStatus = 'active' | 'archived';
 /** 'combined' (shared only, D-7) or a member UUID for that member's view. */
 export type FilterScope = 'combined' | MemberId;
 
@@ -39,11 +42,25 @@ export interface SyncMetadata {
   visibility: Visibility; // 'shared' | 'private'
 }
 
+/**
+ * A workspace (#35). The table/field names stay `households`/`household_id`
+ * (ADR-003): every domain row already carries household_id, so that value
+ * IS the workspace id and the single-household -> workspace migration is
+ * additive only. The workspace row's own id equals its household_id.
+ */
 export interface Household extends SyncMetadata {
   name: string;
   currency_code: string;
   currency_symbol: string;
+  workspace_type: WorkspaceType;
+  /** Ionicons name shown in the switcher. */
+  icon: string;
+  /** Archived = read-only, restorable, never hard-deleted with history. */
+  status: WorkspaceStatus;
+  archived_at: string | null;
 }
+/** Preferred name in new code; same row as Household (ADR-003). */
+export type Workspace = Household;
 
 export interface HouseholdMember extends SyncMetadata {
   display_name: string;
@@ -60,6 +77,14 @@ export interface HouseholdMember extends SyncMetadata {
    */
   is_placeholder: 0 | 1;
   role: MemberRole;
+  /**
+   * Person identity across workspaces (#35, ADR-003): a member row is a
+   * MEMBERSHIP in one workspace; the same person in Home/Parents/Company
+   * has one membership row per workspace (own role each) sharing one
+   * person_id. Placeholder people get their own person_id too, so a later
+   * claim-on-invite (#37) can link auth_user_id without merging rows.
+   */
+  person_id: string;
   status: MemberStatus;
   /** Avatar colour from the member palette (src/utils/members.ts). */
   color: string;
@@ -220,15 +245,19 @@ export interface Attachment extends SyncMetadata {
 /** Device-only preferences (stored locally in KV store, never synced as financial rows). */
 export interface DevicePreferences {
   last_used_account_id: string | null;
-  /** Who is holding this device (device-only, not an identity). */
+  /** Who is holding this device in the active workspace (device-only). */
   active_member_id: MemberId;
+  /** Active workspace on this device (#35); persisted across launches. */
+  active_workspace_id: string;
+  /** Remembered active member per workspace, restored on switch (#35). */
+  active_member_by_workspace: Record<string, MemberId>;
   biometric_lock_enabled: boolean;
   has_initialized_seed: boolean;
   /** UI-4/D4: first-run onboarding completed or skipped (device-only). */
   has_completed_onboarding: boolean;
   theme_preference: ThemePreference;
   /** Learned description -> category rules for capture/import (#17). */
-  category_rules: { match: string; category_id: string }[];
+  category_rules: { match: string; category_id: string; workspace_id?: string }[];
   /** Local renewal reminders on this device (#19); off until user enables. */
   reminders_enabled: boolean;
   /** Last backup export on this device, ISO UTC (#21); null = never. */
@@ -255,7 +284,10 @@ export interface BackupPayload {
   schema_version: number;
   app_version: string;
   exported_at: string;
+  /** Workspace the export was made from (active workspace at export). */
   household_id: string;
+  /** v8 (#35): 'all' = every workspace on the device; 'workspace' = one. */
+  scope?: 'all' | 'workspace';
   tables: DatabaseSnapshot;
 }
 

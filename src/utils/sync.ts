@@ -13,9 +13,13 @@ import {
 } from '../types/domain';
 import { getCategoryDisplayName } from './finance';
 import { migrateLegacySnapshot } from './members';
+import {
+  filterSnapshotForBackup,
+  normalizeSnapshotWorkspaces,
+} from './workspaces';
 
-/** v7 = #34 member label/placeholder. v1–v6 backups still import (empty label, placeholder default). */
-export const BACKUP_SCHEMA_VERSION = 7;
+/** v8 = #35 workspaces. v1–v7 backups still import into one workspace. */
+export const BACKUP_SCHEMA_VERSION = 8;
 
 export function nowIsoUtc(): string {
   return new Date().toISOString();
@@ -171,17 +175,25 @@ export function serializeTransactionsToCsv(
     .join('\n');
 }
 
+/**
+ * Backup export (#35 decision): default is ALL workspaces (a full-device
+ * restore copy); scope 'workspace' exports only the chosen workspace.
+ * A single-workspace backup imports into the workspace chosen at import
+ * time (the active workspace); an 'all' backup restores every workspace.
+ */
 export function buildBackupPayload(
   tables: DatabaseSnapshot,
   appVersion = '0.1.0',
-  householdId = DEFAULT_HOUSEHOLD_ID
+  householdId = DEFAULT_HOUSEHOLD_ID,
+  scope: 'all' | 'workspace' = 'all'
 ): BackupPayload {
   return {
     schema_version: BACKUP_SCHEMA_VERSION,
     app_version: appVersion,
     exported_at: nowIsoUtc(),
     household_id: householdId,
-    tables,
+    scope,
+    tables: filterSnapshotForBackup(tables, scope, householdId),
   };
 }
 
@@ -217,8 +229,8 @@ function isRecordWithSyncMeta(item: unknown): item is SyncMetadata {
 /**
  * Strictly validates a parsed JSON backup before importing. Accepts
  * schema v1 (legacy me/spouse, migrated on the way in), v2 (M1), v3 (#19),
- * v4 (#18 budgets), v5 (#20), v6 (#22) and v7 (#34 member profiles;
- * older backups import with defaults, empty member label).
+ * v4 (#18 budgets), v5 (#20), v6 (#22), v7 (#34 member profiles) and
+ * v8 (#35 workspaces; v1–v7 import into one chosen workspace).
  */
 export function validateBackupPayload(input: unknown): BackupPayload {
   if (!input || typeof input !== 'object') {
@@ -269,5 +281,11 @@ export function validateBackupPayload(input: unknown): BackupPayload {
   // migrate to member UUIDs before anything merges them.
   const payload = obj as unknown as BackupPayload;
   const { snapshot } = migrateLegacySnapshot(payload.tables);
-  return { ...payload, schema_version: BACKUP_SCHEMA_VERSION, tables: snapshot };
+  const normalized = normalizeSnapshotWorkspaces(snapshot).snapshot;
+  return {
+    ...payload,
+    schema_version: BACKUP_SCHEMA_VERSION,
+    scope: payload.scope === 'workspace' || payload.scope === 'all' ? payload.scope : undefined,
+    tables: normalized,
+  };
 }

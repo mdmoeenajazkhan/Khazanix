@@ -117,7 +117,7 @@ describe('#20 backup + schema v5', () => {
     const sample = buildSampleData(new Date(2026, 11, 30));
     assert.equal(sample.recurring_templates.length, 1);
     const payload = buildBackupPayload({ ...base, ...sample });
-    assert.equal(payload.schema_version, 7);
+    assert.equal(payload.schema_version, 8);
     const validated = validateBackupPayload(JSON.parse(JSON.stringify(payload)));
     assert.equal(validated.tables.recurring_templates.length, 1);
     const v4 = JSON.parse(JSON.stringify(payload)) as Record<string, unknown>;
@@ -141,7 +141,7 @@ describe('#20 backup + schema v5', () => {
     for (const c of ['id', 'household_id', 'created_by', 'updated_at', 'is_deleted', 'visibility', 'next_due_date', 'frequency']) {
       assert.ok(tplCols.includes(c), `missing ${c}`);
     }
-    assert.equal(MIGRATIONS[MIGRATIONS.length - 1].version, 7);
+    assert.equal(MIGRATIONS[MIGRATIONS.length - 1].version, 8);
     db.close();
   });
 });

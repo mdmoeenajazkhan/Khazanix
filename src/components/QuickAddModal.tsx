@@ -44,7 +44,7 @@ export function QuickAddModal({ visible, onClose, editing = null }: QuickAddModa
  */
 function QuickAddForm({ onClose, editing }: { onClose: () => void; editing: Transaction | null }) {
   const {
-    accounts, categories, transactions, prefs, scope, members, activeMember,
+    accounts, categories, transactions, prefs, household, scope, members, activeMember,
     canWriteActive, getMemberLabel, currencySymbol,
     createTransaction, updateTransaction, deleteTransaction, updatePreferences,
   } = useAppData();
@@ -245,7 +245,7 @@ function QuickAddForm({ onClose, editing }: { onClose: () => void; editing: Tran
         });
         if (fromPaste) {
           await updatePreferences({
-            category_rules: learnCategoryRule(prefs.category_rules ?? [], finalTitle, effectiveCategoryId),
+            category_rules: learnCategoryRule(prefs.category_rules ?? [], finalTitle, effectiveCategoryId, household?.id),
           });
         }
         onClose();

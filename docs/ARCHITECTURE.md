@@ -12,7 +12,7 @@ Every row in every domain table carries six mandatory metadata columns:
 | Column | Type | Purpose |
 |---|---|---|
 | `id` | UUID string | Client-side UUID v4 (`expo-crypto`), preventing ID collisions when two phones create records offline. |
-| `household_id` | string | Groups household records (default `'local-household'` in Phase 1; maps to Supabase `households.id` UUID in Phase 2). |
+| `household_id` | string | **Workspace id** (#35/ADR-003): `households` is the workspace table, each row belongs to exactly one workspace (first workspace keeps `'local-household'`). |
 | `created_by` | member UUID | Tracks authorship (`household_members.id`) for household filtering and future RLS checks. Legacy `me`/`spouse` keys migrated in schema v2 (M1). |
 | `updated_at` | ISO 8601 UTC | Monotonic change timestamp used for delta queries (`updated_at > last_synced_at`) and LWW resolution. |
 | `is_deleted` | `0 \| 1` | Tombstone soft-delete flag so deletions propagate safely across devices. |
@@ -33,10 +33,22 @@ Implemented in [`src/utils/sync.ts`](../src/utils/sync.ts) via `resolveLastWrite
 ## 5. Supabase + RLS Migration Path (Phase 2/3)
 1. Provision a free-tier Supabase project and apply [`supabase/migrations/001_init.sql`](../supabase/migrations/001_init.sql).
 2. Add `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` to `.env.local`.
-3. Map `'local-household'` to the authenticated household UUID during initial upload.
+3. Map each local workspace id (`household_id`) to its authenticated workspace UUID during initial upload; RLS checks membership in the row's workspace.
 4. Add a `sync_state` cursor storing `last_synced_at` per table plus an offline retry queue.
 5. Push local delta (`updated_at > last_synced_at`) via upserts honoring RLS; pull remote delta and merge with `resolveLastWriteWins`.
 6. Upload vault binary files separately to a private Supabase Storage bucket scoped by `{household_id}/{attachment_id}` and store the resulting `storage_path`.
+
+## 5b. Workspaces (#35, ADR-003)
+Home/Parents/Flat/Company are separate ledgers in one app. `AppDataContext`
+exposes only an active-workspace-scoped snapshot (`scopeSnapshotToWorkspace`
+in `src/utils/workspaces.ts`), so every list/total/search/export/reminder is
+computed inside one workspace; both repositories additionally reject writes
+whose author, row or references belong to another workspace or to an archived
+(read-only) workspace. A member row is a membership in one workspace;
+`person_id` links the same person across workspaces with a role in each.
+Switching persists the active workspace + remembered member per workspace and
+resets Combined/member scope; the switcher is invisible with one workspace.
+Schema v8 is additive (existing household → first workspace, lossless).
 
 ## 6. Module Boundaries
 Pure domain logic (`src/utils/finance.ts`, `src/utils/sync.ts`, `src/db/seedData.ts`) has zero React Native or Expo imports so unit tests execute directly in Node.js (`npm run test`).

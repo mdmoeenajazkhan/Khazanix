@@ -16,8 +16,10 @@ import type {
   WealthKind,
   DevicePreferences,
   LinkedEntityType,
+  Household,
   HouseholdMember,
   MemberId,
+  WorkspaceType,
   MemberRole,
   RecurringRenewal,
   RecurringTemplate,
@@ -193,11 +195,36 @@ export interface KhazanixRepository {
   getPreferences(): Promise<DevicePreferences>;
   updatePreferences(patch: Partial<DevicePreferences>): Promise<DevicePreferences>;
 
+  /** Rename/re-currency the ACTIVE workspace; owner/admin only (#35). */
   updateHousehold(patch: {
     name?: string;
     currency_code?: string;
     currency_symbol?: string;
+    actorId?: MemberId;
   }): Promise<void>;
+  /**
+   * Workspaces (#35, ADR-003). Create/rename/archive/restore are gated to
+   * owner/admin of the relevant workspace; archived = read-only and
+   * restorable, never hard-deleted. Creating seeds the type's category
+   * template and an owner membership for the creator (same person_id),
+   * then switches to the new workspace. Switching persists the active
+   * workspace + remembered active member per workspace.
+   */
+  createWorkspace(input: {
+    name: string;
+    type: WorkspaceType;
+    icon?: string;
+    actorId: MemberId;
+  }): Promise<Household>;
+  renameWorkspace(input: {
+    id: string;
+    name: string;
+    icon?: string;
+    actorId: MemberId;
+  }): Promise<Household>;
+  archiveWorkspace(input: { id: string; actorId: MemberId }): Promise<void>;
+  restoreWorkspace(input: { id: string; actorId: MemberId }): Promise<void>;
+  switchWorkspace(id: string): Promise<DevicePreferences>;
   /**
    * M1 members (local only; invites are M3). `actorId` is the active
    * member on this device: only owner/admin may add/change/remove, roles
@@ -274,8 +301,17 @@ export interface KhazanixRepository {
   saveNetWorthSnapshot(input: SnapshotInput): Promise<NetWorthSnapshot>;
   softDeleteSnapshot(id: string, actorId: MemberId): Promise<void>;
 
+  /** Sample data is scoped to (and purged from) the active workspace. */
   loadSampleData(): Promise<void>;
   clearSampleData(): Promise<void>;
 
-  importBackup(payload: BackupPayload): Promise<{ mergedCount: number }>;
+  /**
+   * Import a backup. Single-workspace/legacy backups land in
+   * targetWorkspaceId (default: active workspace); all-workspaces
+   * backups restore every workspace as exported (#35).
+   */
+  importBackup(
+    payload: BackupPayload,
+    targetWorkspaceId?: string
+  ): Promise<{ mergedCount: number }>;
 }

@@ -41,7 +41,7 @@ export function ImportSheet({ visible, onClose }: { visible: boolean; onClose: (
 
 function ImportForm({ onClose }: { onClose: () => void }) {
   const {
-    accounts, categories, transactions, prefs, activeMember, canWriteActive,
+    accounts, categories, transactions, prefs, household, activeMember, canWriteActive,
     currencySymbol, currencyCode, importTransactions, deleteTransactions, updatePreferences,
   } = useAppData();
   const { colors } = useTheme();
@@ -135,7 +135,7 @@ function ImportForm({ onClose }: { onClose: () => void }) {
       let rules = prefs.category_rules ?? [];
       for (const row of included) {
         if (changedKeys.has(row.key) && row.category_id) {
-          rules = learnCategoryRule(rules, row.title, row.category_id);
+          rules = learnCategoryRule(rules, row.title, row.category_id, household?.id);
         }
       }
       if (rules !== (prefs.category_rules ?? [])) {

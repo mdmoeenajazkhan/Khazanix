@@ -1,14 +1,14 @@
 # Database Schema — Khazanix
 
 This document is the source of truth for parity between:
-- **Local SQLite:** [`src/db/schema.ts`](../src/db/schema.ts) (`expo-sqlite`, version `7` — #34 member profiles; v6 #22 goals/wealth/snapshots; v5 #20 tags/splits/recurring templates; v4 #18 category budgets; v3 was #19 reminder opt-out + vault expiry, v2 M1 N-member local model, v1 the fixed `me`/`spouse` schema)
-- **Cloud PostgreSQL + RLS Draft:** [`supabase/migrations/001_init.sql`](../supabase/migrations/001_init.sql) + [`002_member_profiles.sql`](../supabase/migrations/002_member_profiles.sql) (draft only, not applied; member-UUID `created_by`, RLS by member id)
+- **Local SQLite:** [`src/db/schema.ts`](../src/db/schema.ts) (`expo-sqlite`, version `8` — #35 workspaces (ADR-003); v7 #34 member profiles; v6 #22 goals/wealth/snapshots; v5 #20 tags/splits/recurring templates; v4 #18 category budgets; v3 was #19 reminder opt-out + vault expiry, v2 M1 N-member local model, v1 the fixed `me`/`spouse` schema)
+- **Cloud PostgreSQL + RLS Draft:** [`supabase/migrations/001_init.sql`](../supabase/migrations/001_init.sql) + [`002_member_profiles.sql`](../supabase/migrations/002_member_profiles.sql) + [`003_workspaces.sql`](../supabase/migrations/003_workspaces.sql) (draft only, not applied; member-UUID `created_by`, RLS by membership in the row's workspace)
 
 ## Shared Sync Metadata Columns (Required on Every Table)
 | Column | SQLite Type | Postgres Type | Constraints / Default |
 |---|---|---|---|
 | `id` | `TEXT` | `uuid` | PRIMARY KEY, client-generated UUID v4 |
-| `household_id` | `TEXT` | `uuid` | NOT NULL (`'local-household'` in Phase 1) |
+| `household_id` | `TEXT` | `uuid` | NOT NULL — **the workspace id** (#35/ADR-003; the first workspace keeps `'local-household'`) |
 | `created_by` | `TEXT` | `uuid` | NOT NULL, `household_members.id` of the author (member UUID since schema v2/M1) |
 | `updated_at` | `TEXT` | `timestamptz` | NOT NULL, ISO 8601 UTC timestamp |
 | `is_deleted` | `INTEGER` | `smallint` | NOT NULL DEFAULT `0`, `CHECK IN (0, 1)` |
@@ -18,17 +18,32 @@ This document is the source of truth for parity between:
 
 ## Tables
 
-### 1. `households`
-Stores top-level household metadata and display currency.
+### 1. `households` (workspaces, #35/ADR-003)
+One row per **workspace** — Home, Parents, Flat, a small company — each a
+separate ledger. The table/column names stay `households`/`household_id`
+for sync/backup compatibility; `household_id` on every domain row is the
+workspace id, and a workspace row's own `household_id` equals its `id`.
 - `name` (`TEXT`, NOT NULL)
 - `currency_code` (`TEXT`, NOT NULL, default `'INR'`)
 - `currency_symbol` (`TEXT`, NOT NULL, default `'₹'`)
+- `workspace_type` (`TEXT`, NOT NULL DEFAULT `'household'`, `CHECK IN ('household', 'group', 'company')`, schema v8/#35 — drives starter categories/templates/copy, same engine)
+- `icon` (`TEXT`, NOT NULL DEFAULT `'home-outline'`, schema v8 — switcher icon)
+- `status` (`TEXT`, NOT NULL DEFAULT `'active'`, `CHECK IN ('active', 'archived')`, schema v8 — archived = read-only, restorable, never hard-deleted with history; last active workspace cannot be archived)
+- `archived_at` (`TEXT`/`timestamptz`, nullable, schema v8)
 - Postgres-only: `owner_user_id` (`uuid`, references `auth.users(id)`)
 
+Migration v8 is additive only: the existing household becomes the first
+workspace (type `household`, active) and no data row is rewritten, so the
+single-household → workspace upgrade is lossless (fixture-tested).
+Isolation: the app reads an active-workspace-scoped snapshot only, and
+both repositories reject writes whose author/row/references belong to
+another workspace or to an archived workspace.
+
 ### 2. `household_members`
-One row per household member (M1 N-member local model, ADR-002). Identity is
-the row `id` (UUID); every record's `created_by` references it. Exactly one
-active `owner` per household. Removed members are soft-deleted
+One row per **membership** in one workspace (M1 N-member local model,
+ADR-002; #35/ADR-003). Identity is the row `id` (UUID); every record's
+`created_by` references it. Exactly one active `owner` **per workspace**;
+the same person can be owner in Home and viewer in Parents. Removed members are soft-deleted
 (`is_deleted = 1`, `status = 'removed'`) and their entries stay attributed.
 - `display_name` (`TEXT`, NOT NULL — name only; relationship is never assumed, #34)
 - `member_label` (`TEXT`, NOT NULL DEFAULT `''`, schema v7/#34 — optional free-text label such as Amma/Flatmate/Accounts; **display only: no scope, permission, aggregate or RLS logic may read it**)
@@ -37,16 +52,22 @@ active `owner` per household. Removed members are soft-deleted
 - `status` (`TEXT`, NOT NULL, `CHECK IN ('active', 'removed')`)
 - `color` (`TEXT`, NOT NULL, avatar palette hex)
 - `joined_at` (`TEXT`, NOT NULL, ISO UTC)
+- `person_id` (`TEXT`/`uuid`, schema v8/#35 — person identity across workspaces; memberships of the same person share it, placeholder people get their own; existing members migrate to `person_id = id`)
 - `auth_user_id` (`TEXT`/`uuid`, nullable — future Supabase Auth link, M2; always NULL in M1)
 
 Migration v2 rebuilds all 7 tables dropping the v1 `('me', 'spouse')` CHECKs,
 rewrites `created_by` `me` → owner member id / `spouse` → second member id,
 and maps role `partner` → `member` (D-4: the former fixed spouse is a normal
 member). Web `localStorage` snapshots and v1 JSON backups migrate the same
-way (`src/utils/members.ts`); backup `schema_version` is now `7` (#34), v1–v6 imports
+way (`src/utils/members.ts`); backup `schema_version` is now `8` (#35), v1–v7 imports
 still accepted (older backups import with no budgets/templates/goals/wealth, no
 tags/splits, and an empty `member_label`; placeholder defaults to owner/auth-linked
-= 0, anyone else = 1). Migration v7 adds `member_label` + `is_placeholder` and
+= 0, anyone else = 1). Backup export defaults to **all workspaces** with a
+this-workspace-only option (`scope` in the payload); an all-workspaces backup
+restores workspaces as exported, while a single-workspace/legacy backup imports
+into the workspace chosen at import time with deterministically re-derived ids
+(no collisions with another workspace, imported owner demoted to admin when the
+target already has an owner). CSV export is always the active workspace. Migration v7 adds `member_label` + `is_placeholder` and
 marks the owner (and any auth-linked member) as not a placeholder; existing
 non-owner members default to placeholder because no login exists yet, and can be
 marked “Uses this device” in Settings → Members.
@@ -186,7 +207,7 @@ an as-of date — no live prices, no broker/bank login.
 - `(household_id, occurred_at DESC)` and `(trip_tag)` on `transactions`.
 - `(household_id, next_due_date ASC)` on `recurring_renewals`.
 - `(linked_entity_type, linked_entity_id)` on `attachments`.
-- `(household_id, status)` on `household_members`.
+- `(household_id, status)` on `household_members`; `(person_id)` on `household_members` and `(status, is_deleted)` on `households` (v8).
 - `(category_id, member_id)` on `category_budgets`.
 - `(household_id, next_due_date)` on `recurring_templates`.
 - `(household_id, updated_at)` on `savings_goals`/`wealth_items`.
@@ -194,4 +215,4 @@ an as-of date — no live prices, no broker/bank login.
 - `(member_id, snapshot_date)` on `net_worth_snapshots`.
 
 ## Note on Local Device Preferences
-Device-only flags (`last_used_account_id`, `active_member_id`, `biometric_lock_enabled`, `has_initialized_seed`, `has_completed_onboarding`, `theme_preference`) are stored in `expo-sqlite/kv-store` (not a synced domain table). `active_member_id` is who is holding this device, not an identity; legacy `active_member_key` (`me`/`spouse`) migrates on read.
+Device-only flags (`last_used_account_id`, `active_member_id`, `active_workspace_id`, `active_member_by_workspace`, `biometric_lock_enabled`, `has_initialized_seed`, `has_completed_onboarding`, `theme_preference`, `category_rules` keyed by workspace, `reminders_enabled`, `last_backup_at`) are stored in `expo-sqlite/kv-store` (not a synced domain table). `active_member_id` is who is holding this device in the active workspace, not an identity; legacy `active_member_key` (`me`/`spouse`) migrates on read, and pre-#35 prefs default to the first workspace.

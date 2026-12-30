@@ -1,4 +1,5 @@
 import {
+  DEFAULT_HOUSEHOLD_ID,
   DEFAULT_OWNER_MEMBER_ID,
   DEFAULT_SECOND_MEMBER_ID,
   type DatabaseSnapshot,
@@ -112,14 +113,33 @@ export function findOwner(members: HouseholdMember[]): HouseholdMember | undefin
 }
 
 /**
- * Exactly-one-owner invariant over active members. Returns an error string
- * or null. Checked after every member mutation and backup import merge.
+ * Exactly-one-owner invariant over active members OF ONE WORKSPACE (#35:
+ * each workspace has its own owner; the same person may own several).
+ * With no workspaceId, every workspace present is checked. Returns an
+ * error string or null. Checked after member mutations and backup merges.
  */
-export function ownerInvariantError(members: HouseholdMember[]): string | null {
-  const owners = activeMembers(members).filter((m) => m.role === 'owner');
-  if (owners.length === 0) return 'The household must have an owner.';
-  if (owners.length > 1) return 'The household can have only one owner.';
+export function ownerInvariantError(
+  members: HouseholdMember[],
+  workspaceId?: string
+): string | null {
+  const active = activeMembers(members);
+  const workspaceIds = workspaceId
+    ? [workspaceId]
+    : [...new Set(active.map((m) => m.household_id))];
+  for (const id of workspaceIds) {
+    const owners = active.filter((m) => m.household_id === id && m.role === 'owner');
+    if (owners.length === 0) return 'Each workspace must have an owner.';
+    if (owners.length > 1) return 'A workspace can have only one owner.';
+  }
   return null;
+}
+
+/** Members of one workspace only — member rules never see other workspaces. */
+export function membersOfWorkspace(
+  members: HouseholdMember[],
+  workspaceId: string
+): HouseholdMember[] {
+  return members.filter((m) => m.household_id === workspaceId);
 }
 
 export function addMemberError(
@@ -133,6 +153,7 @@ export function addMemberError(
   if (!actor || !canManageMembers(actor.role)) {
     return 'Only the owner or an admin can add members.';
   }
+  members = membersOfWorkspace(members, actor.household_id);
   if (!name.trim()) return 'Enter a name for the new member.';
   if (memberLabel.trim().length > MEMBER_LABEL_MAX_LENGTH) {
     return `Keep the label under ${MEMBER_LABEL_MAX_LENGTH} characters.`;
@@ -151,7 +172,9 @@ export function updateMemberError(
   if (!actor || !canManageMembers(actor.role)) {
     return 'Only the owner or an admin can change members.';
   }
-  const target = activeMembers(members).find((m) => m.id === memberId);
+  const target = activeMembers(members).find(
+    (m) => m.id === memberId && m.household_id === actor.household_id
+  );
   if (!target) return 'Member not found.';
   if (patch.display_name !== undefined && !patch.display_name.trim()) {
     return 'Enter a name.';
@@ -185,10 +208,12 @@ export function removeMemberError(
   if (!actor || !canManageMembers(actor.role)) {
     return 'Only the owner or an admin can remove members.';
   }
-  const target = activeMembers(members).find((m) => m.id === memberId);
+  const target = activeMembers(members).find(
+    (m) => m.id === memberId && m.household_id === actor.household_id
+  );
   if (!target) return 'Member not found.';
   if (target.role === 'owner') return 'The owner cannot be removed.';
-  if (activeMembers(members).length <= 1) return 'The last member cannot be removed.';
+  if (activeMembers(membersOfWorkspace(members, actor.household_id)).length <= 1) return 'The last member cannot be removed.';
   return null;
 }
 
@@ -235,6 +260,9 @@ export function normalizeMemberRow(row: HouseholdMember): HouseholdMember {
     // login yet is a placeholder until marked otherwise.
     member_label:
       typeof raw.member_label === 'string' ? raw.member_label.trim() : '',
+    // #35: pre-workspace rows are their own person until linked.
+    person_id:
+      typeof raw.person_id === 'string' && raw.person_id ? raw.person_id : row.id,
     is_placeholder:
       legacyRole(row.role) === 'owner' || typeof row.auth_user_id === 'string'
         ? 0
@@ -314,15 +342,24 @@ export function migrateLegacySnapshot(input: DatabaseSnapshot): {
     });
   }
 
-  // Exactly-one-owner repair for legacy/imported data: if no active owner
-  // exists, promote the earliest-joined active member. (Multiple owners are
-  // left for ownerInvariantError to surface rather than silently demoting.)
+  // Exactly-one-owner repair for legacy/imported data, per workspace
+  // (#35): if a workspace has no active owner, promote its earliest-joined
+  // active member. (Multiple owners are left for ownerInvariantError to
+  // surface rather than silently demoting.)
   const members = tables.household_members as unknown as HouseholdMember[];
   const active = activeMembers(members);
-  if (active.length > 0 && !active.some((m) => m.role === 'owner')) {
-    const promote = [...active].sort((a, b) => a.joined_at.localeCompare(b.joined_at))[0];
+  const promoteIds = new Set<string>();
+  for (const workspaceId of new Set(active.map((m) => m.household_id))) {
+    const inWorkspace = active.filter((m) => m.household_id === workspaceId);
+    if (!inWorkspace.some((m) => m.role === 'owner')) {
+      promoteIds.add(
+        [...inWorkspace].sort((a, b) => a.joined_at.localeCompare(b.joined_at))[0].id
+      );
+    }
+  }
+  if (promoteIds.size > 0) {
     tables.household_members = members.map((m) =>
-      m.id === promote.id ? { ...m, role: 'owner' as MemberRole } : m
+      promoteIds.has(m.id) ? { ...m, role: 'owner' as MemberRole } : m
     );
     changed = true;
   }
@@ -342,6 +379,11 @@ export function migrateLegacyPreferences(
   if (!next.active_member_id) {
     if (legacyKey === 'spouse') next.active_member_id = DEFAULT_SECOND_MEMBER_ID;
     else if (legacyKey === 'me') next.active_member_id = DEFAULT_OWNER_MEMBER_ID;
+  }
+  // #35: pre-workspace installs live in the default workspace.
+  if (!next.active_workspace_id) next.active_workspace_id = DEFAULT_HOUSEHOLD_ID;
+  if (!next.active_member_by_workspace || typeof next.active_member_by_workspace !== 'object') {
+    next.active_member_by_workspace = {};
   }
   return next;
 }

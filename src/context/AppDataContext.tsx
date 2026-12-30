@@ -41,6 +41,7 @@ import {
   type RecurringRenewal,
   type RecurringTemplate,
   type Transaction,
+  type WorkspaceType,
 } from '../types/domain';
 import { syncRenewalReminders } from '../services/reminderService';
 import { activeRecords } from '../utils/finance';
@@ -50,6 +51,15 @@ import {
   canWrite,
   memberColorForId,
 } from '../utils/members';
+import {
+  canManageWorkspace,
+  isArchivedWorkspace,
+  prefsAfterActiveMemberChange,
+  resolveActiveWorkspaceId,
+  scopeSnapshotToWorkspace,
+  shouldShowWorkspaceSwitcher,
+  visibleWorkspaces,
+} from '../utils/workspaces';
 
 const EMPTY_SNAPSHOT: DatabaseSnapshot = {
   households: [],
@@ -70,6 +80,8 @@ const EMPTY_SNAPSHOT: DatabaseSnapshot = {
 const DEFAULT_PREFS: DevicePreferences = {
   last_used_account_id: null,
   active_member_id: DEFAULT_OWNER_MEMBER_ID,
+  active_workspace_id: DEFAULT_HOUSEHOLD_ID,
+  active_member_by_workspace: {},
   biometric_lock_enabled: false,
   has_initialized_seed: false,
   has_completed_onboarding: false,
@@ -82,8 +94,23 @@ const DEFAULT_PREFS: DevicePreferences = {
 interface AppDataContextValue {
   loading: boolean;
   error: string | null;
+  /** Active-workspace-scoped snapshot: the isolation boundary (#35). */
   snapshot: DatabaseSnapshot;
+  /** Every workspace on the device (backup export 'all' only). */
+  fullSnapshot: DatabaseSnapshot;
   household: Household | null;
+  /** All workspaces (incl. archived), oldest first. */
+  workspaces: Household[];
+  activeWorkspace: Household | null;
+  /** False for single-workspace users: switcher stays invisible. */
+  showWorkspaceSwitcher: boolean;
+  isArchivedWorkspace: boolean;
+  canManageWorkspaceActive: boolean;
+  switchWorkspace: (id: string) => Promise<void>;
+  createWorkspace: (name: string, type: WorkspaceType) => Promise<Household>;
+  renameWorkspace: (id: string, name: string) => Promise<void>;
+  archiveWorkspace: (id: string) => Promise<void>;
+  restoreWorkspace: (id: string) => Promise<void>;
   /** Active members only (removed members keep attribution, no scope). */
   members: HouseholdMember[];
   /** Member holding this device (prefs.active_member_id, owner fallback). */
@@ -167,7 +194,10 @@ interface AppDataContextValue {
   deleteSnapshot: (id: string) => Promise<void>;
   loadSampleData: () => Promise<void>;
   clearSampleData: () => Promise<void>;
-  importBackup: (payload: BackupPayload) => Promise<{ mergedCount: number }>;
+  importBackup: (
+    payload: BackupPayload,
+    targetWorkspaceId?: string
+  ) => Promise<{ mergedCount: number }>;
 }
 
 const AppDataContext = createContext<AppDataContextValue | null>(null);
@@ -175,7 +205,7 @@ const AppDataContext = createContext<AppDataContextValue | null>(null);
 export function AppDataProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [snapshot, setSnapshot] = useState<DatabaseSnapshot>(EMPTY_SNAPSHOT);
+  const [fullSnapshot, setFullSnapshot] = useState<DatabaseSnapshot>(EMPTY_SNAPSHOT);
   const [prefs, setPrefs] = useState<DevicePreferences>(DEFAULT_PREFS);
   const [rawScope, setScope] = useState<FilterScope>('combined');
 
@@ -184,7 +214,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       repository.getSnapshot(),
       repository.getPreferences(),
     ]);
-    setSnapshot(nextSnapshot);
+    setFullSnapshot(nextSnapshot);
     setPrefs(nextPrefs);
     setError(null);
   }, []);
@@ -208,9 +238,22 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     };
   }, [refresh]);
 
+  const workspaces = useMemo(
+    () => visibleWorkspaces(fullSnapshot.households),
+    [fullSnapshot.households]
+  );
+  const activeWorkspaceId = resolveActiveWorkspaceId(
+    fullSnapshot.households,
+    prefs.active_workspace_id
+  );
   const household = useMemo(
-    () => snapshot.households.find((h) => h.id === DEFAULT_HOUSEHOLD_ID) ?? snapshot.households[0] ?? null,
-    [snapshot.households]
+    () => workspaces.find((h) => h.id === activeWorkspaceId) ?? null,
+    [workspaces, activeWorkspaceId]
+  );
+  // #35 isolation: everything below reads ONLY the active workspace.
+  const snapshot = useMemo(
+    () => scopeSnapshotToWorkspace(fullSnapshot, activeWorkspaceId),
+    [fullSnapshot, activeWorkspaceId]
   );
 
   // Context lists are all active records; D2 privacy + scope filtering is
@@ -278,8 +321,10 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
   // so this one effect covers every reschedule case.
   useEffect(() => {
     if (loading) return;
+    // Reminders follow the active workspace only (#35); archived
+    // workspaces schedule nothing.
     void syncRenewalReminders(
-      snapshot.recurring_renewals,
+      isArchivedWorkspace(household) ? [] : snapshot.recurring_renewals,
       prefs.reminders_enabled,
       household?.currency_symbol ?? '₹',
       household?.currency_code ?? 'INR'
@@ -321,11 +366,81 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       loading,
       error,
       snapshot,
+      fullSnapshot,
       household,
+      workspaces,
+      activeWorkspace: household,
+      showWorkspaceSwitcher: shouldShowWorkspaceSwitcher(fullSnapshot.households),
+      isArchivedWorkspace: isArchivedWorkspace(household),
+      canManageWorkspaceActive: canManageWorkspace(activeMember?.role),
+      switchWorkspace: async (id) => {
+        await repository.switchWorkspace(id);
+        setScope('combined');
+        await refresh();
+      },
+      createWorkspace: async (name, type) => {
+        const workspace = await repository.createWorkspace({
+          name,
+          type,
+          actorId: activeMember?.id ?? prefs.active_member_id,
+        });
+        setScope('combined');
+        await refresh();
+        return workspace;
+      },
+      renameWorkspace: async (id, name) => {
+        await repository.renameWorkspace({
+          id,
+          name,
+          actorId:
+            fullSnapshot.household_members.find(
+              (m) =>
+                m.household_id === id &&
+                m.person_id === (activeMember?.person_id ?? activeMember?.id) &&
+                m.is_deleted === 0
+            )?.id ??
+            activeMember?.id ??
+            prefs.active_member_id,
+        });
+        await refresh();
+      },
+      archiveWorkspace: async (id) => {
+        await repository.archiveWorkspace({
+          id,
+          actorId:
+            fullSnapshot.household_members.find(
+              (m) =>
+                m.household_id === id &&
+                m.person_id === (activeMember?.person_id ?? activeMember?.id) &&
+                m.is_deleted === 0
+            )?.id ??
+            activeMember?.id ??
+            prefs.active_member_id,
+        });
+        setScope('combined');
+        await refresh();
+      },
+      restoreWorkspace: async (id) => {
+        await repository.restoreWorkspace({
+          id,
+          actorId:
+            fullSnapshot.household_members.find(
+              (m) =>
+                m.household_id === id &&
+                m.person_id === (activeMember?.person_id ?? activeMember?.id) &&
+                m.is_deleted === 0
+            )?.id ??
+            activeMember?.id ??
+            prefs.active_member_id,
+        });
+        await refresh();
+      },
       members,
       activeMember,
-      canWriteActive: canWrite(activeMember?.role),
-      canManageMembersActive: canManageMembers(activeMember?.role),
+      // Archived workspace = read-only for everyone; viewer = read-only.
+      canWriteActive: canWrite(activeMember?.role) && !isArchivedWorkspace(household),
+      canManageMembersActive:
+        canManageMembers(activeMember?.role) && !isArchivedWorkspace(household),
       accounts,
       categories,
       transactions,
@@ -347,7 +462,10 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       hasSampleData,
       refresh,
       updateHousehold: async (patch) => {
-        await repository.updateHousehold(patch);
+        await repository.updateHousehold({
+          ...patch,
+          actorId: activeMember?.id ?? prefs.active_member_id,
+        });
         await refresh();
       },
       addMember: async (name, role, options) => {
@@ -381,7 +499,11 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         await refresh();
       },
       updatePreferences: async (patch) => {
-        const next = await repository.updatePreferences(patch);
+        const withMember =
+          patch.active_member_id && patch.active_member_id !== prefs.active_member_id
+            ? prefsAfterActiveMemberChange({ ...prefs, ...patch }, patch.active_member_id)
+            : patch;
+        const next = await repository.updatePreferences(withMember);
         setPrefs(next);
       },
       createAccount: async (input) => {
@@ -511,8 +633,11 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         await repository.clearSampleData();
         await refresh();
       },
-      importBackup: async (payload) => {
-        const result = await repository.importBackup(payload);
+      importBackup: async (payload, targetWorkspaceId) => {
+        const result = await repository.importBackup(
+          payload,
+          targetWorkspaceId ?? activeWorkspaceId
+        );
         await refresh();
         return result;
       },
@@ -521,6 +646,9 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       loading,
       error,
       snapshot,
+      fullSnapshot,
+      workspaces,
+      activeWorkspaceId,
       household,
       members,
       activeMember,

@@ -8,6 +8,7 @@ import { TextField } from '../components/Fields';
 import { SettingsAvatarButton } from '../components/HeaderActions';
 import { Avatar } from '../components/ListRow';
 import { AppHeader, BottomSheet, Screen } from '../components/Screen';
+import { WorkspaceSwitcher } from '../components/WorkspaceSwitcher';
 import { useToast } from '../components/Toast';
 import { Badge, Card, EmptyState, SectionHeader } from '../components/UiPrimitives';
 import { radius, spacing, typography, type ThemeColors } from '../constants/theme';
@@ -273,6 +274,7 @@ export function VaultScreen({
           </View>
         }
       />
+      <WorkspaceSwitcher />
       <TextField
         label="Search vault"
         value={query}

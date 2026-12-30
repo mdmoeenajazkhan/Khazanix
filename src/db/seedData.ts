@@ -16,9 +16,11 @@ import {
   type SavingsGoal,
   type Transaction,
   type WealthItem,
+  type WorkspaceType,
 } from '../types/domain';
 import { addDaysIsoDate } from '../utils/finance';
 import { createSyncMetadata, nowIsoUtc } from '../utils/sync';
+import { deriveWorkspaceScopedId, WORKSPACE_ICONS } from '../utils/workspaces';
 
 /**
  * Stable deterministic UUIDs for base catalog items and sample seed rows.
@@ -99,6 +101,10 @@ export function buildBaseCatalog(timestamp: string = nowIsoUtc()): Pick<
       name: 'Our Family Finance',
       currency_code: 'INR',
       currency_symbol: '₹',
+      workspace_type: 'household',
+      icon: WORKSPACE_ICONS.household,
+      status: 'active',
+      archived_at: null,
     },
   ];
 
@@ -114,6 +120,7 @@ export function buildBaseCatalog(timestamp: string = nowIsoUtc()): Pick<
       }),
       display_name: 'Me',
       member_label: '',
+      person_id: BASE_IDS.memberOwner,
       is_placeholder: 0,
       role: 'owner',
       status: 'active',
@@ -213,11 +220,20 @@ export function buildBaseCatalog(timestamp: string = nowIsoUtc()): Pick<
  */
 export function buildSampleAccounts(
   timestamp: string = nowIsoUtc(),
-  secondMemberId: MemberId = BASE_IDS.memberSecond
+  secondMemberId: MemberId = BASE_IDS.memberSecond,
+  workspaceId: string = DEFAULT_HOUSEHOLD_ID,
+  ownerId: MemberId = BASE_IDS.memberOwner
 ): Account[] {
+  const meta = (id: string, created_by: MemberId) =>
+    createSyncMetadata({
+      id: deriveWorkspaceScopedId(workspaceId, id),
+      household_id: workspaceId,
+      updated_at: timestamp,
+      created_by,
+    });
   const sampleAccounts: Account[] = [
     {
-      ...createSyncMetadata({ id: BASE_IDS.accBank, updated_at: timestamp, created_by: BASE_IDS.memberOwner }),
+      ...meta(BASE_IDS.accBank, ownerId),
       name: 'HDFC Salary Bank',
       type: 'bank',
       institution: 'HDFC Bank',
@@ -226,7 +242,7 @@ export function buildSampleAccounts(
       is_sample: 1,
     },
     {
-      ...createSyncMetadata({ id: BASE_IDS.accCard, updated_at: timestamp, created_by: BASE_IDS.memberOwner }),
+      ...meta(BASE_IDS.accCard, ownerId),
       name: 'ICICI Coral Card',
       type: 'credit_card',
       institution: 'ICICI Bank',
@@ -235,7 +251,7 @@ export function buildSampleAccounts(
       is_sample: 1,
     },
     {
-      ...createSyncMetadata({ id: BASE_IDS.accUpi, updated_at: timestamp, created_by: BASE_IDS.memberOwner }),
+      ...meta(BASE_IDS.accUpi, ownerId),
       name: 'GPay UPI',
       type: 'upi',
       institution: 'UPI',
@@ -244,7 +260,7 @@ export function buildSampleAccounts(
       is_sample: 1,
     },
     {
-      ...createSyncMetadata({ id: BASE_IDS.accCash, updated_at: timestamp, created_by: secondMemberId }),
+      ...meta(BASE_IDS.accCash, secondMemberId),
       name: 'Wallet Cash',
       type: 'cash',
       institution: null,
@@ -257,15 +273,22 @@ export function buildSampleAccounts(
 }
 
 /** Demo second member added with sample data when the household has none. */
-export function buildSampleSecondMember(timestamp: string = nowIsoUtc()): HouseholdMember {
+export function buildSampleSecondMember(
+  timestamp: string = nowIsoUtc(),
+  workspaceId: string = DEFAULT_HOUSEHOLD_ID,
+  ownerId: MemberId = BASE_IDS.memberOwner
+): HouseholdMember {
+  const id = deriveWorkspaceScopedId(workspaceId, BASE_IDS.memberSecond);
   return {
     ...createSyncMetadata({
-      id: BASE_IDS.memberSecond,
+      id,
+      household_id: workspaceId,
       updated_at: timestamp,
-      created_by: BASE_IDS.memberOwner,
+      created_by: ownerId,
     }),
     display_name: 'Sample member',
     member_label: 'Sample',
+    person_id: id,
     is_placeholder: 1,
     role: 'member',
     status: 'active',
@@ -291,7 +314,9 @@ export const SAMPLE_ACCOUNT_SPECS = [
  */
 export function buildSampleData(
   referenceDate: Date = new Date(),
-  secondMemberId: MemberId = BASE_IDS.memberSecond
+  secondMemberId: MemberId = BASE_IDS.memberSecond,
+  workspaceId: string = DEFAULT_HOUSEHOLD_ID,
+  ownerId: MemberId = BASE_IDS.memberOwner
 ): {
   accounts: Account[];
   transactions: Transaction[];
@@ -656,7 +681,107 @@ export function buildSampleData(
       value: 150000, as_of_date: addDaysIsoDate(referenceDate, -100), notes: null, is_sample: 1,
     },
   ];
-  return { accounts: buildSampleAccounts(ts, secondMemberId), transactions, recurring_renewals, attachments, category_budgets, recurring_templates, savings_goals, goal_contributions, wealth_items, net_worth_snapshots: [] };
+  const sample = {
+    accounts: buildSampleAccounts(ts, secondMemberId, workspaceId, ownerId),
+    transactions, recurring_renewals, attachments, category_budgets,
+    recurring_templates, savings_goals, goal_contributions, wealth_items,
+    net_worth_snapshots: [] as never[],
+  };
+  if (workspaceId === DEFAULT_HOUSEHOLD_ID && ownerId === BASE_IDS.memberOwner) {
+    return sample;
+  }
+  // #35: sample data is workspace-scoped. Stable seed ids are re-derived
+  // per workspace (no PK collisions, purge touches one workspace only),
+  // references follow, and attribution moves to this workspace's members.
+  const refFields = ['account_id', 'category_id', 'renewal_id', 'goal_id', 'linked_entity_id'];
+  for (const rows of Object.values(sample)) {
+    for (const row of rows as unknown as Record<string, unknown>[]) {
+      row.household_id = workspaceId;
+      if (row.created_by === BASE_IDS.memberOwner) row.created_by = ownerId;
+      if (typeof row.id === 'string' && !sample.accounts.includes(row as unknown as Account)) {
+        row.id = deriveWorkspaceScopedId(workspaceId, row.id);
+      }
+      for (const field of refFields) {
+        if (typeof row[field] === 'string') {
+          row[field] = deriveWorkspaceScopedId(workspaceId, row[field] as string);
+        }
+      }
+    }
+  }
+  return sample;
+}
+
+/**
+ * Category template for a new workspace (#35): copy only, same engine.
+ * Household reuses the base catalog; group/company get plain starter
+ * categories for flat/club and small-business spending. Ids are derived
+ * per workspace so templates never collide with another workspace's rows.
+ */
+export function buildWorkspaceCategories(
+  type: WorkspaceType,
+  workspaceId: string,
+  ownerId: MemberId,
+  timestamp: string = nowIsoUtc()
+): Category[] {
+  if (type === 'household') {
+    return buildBaseCatalog(timestamp).categories.map((c) => ({
+      ...c,
+      id: deriveWorkspaceScopedId(workspaceId, c.id),
+      household_id: workspaceId,
+      created_by: ownerId,
+      parent_id: c.parent_id ? deriveWorkspaceScopedId(workspaceId, c.parent_id) : null,
+      updated_at: timestamp,
+    }));
+  }
+  const specs: Record<'group' | 'company', [string, string, 'income' | 'expense', string | null, string, string][]> =
+    {
+      group: [
+        ['income', 'Income', 'income', null, 'trending-up-outline', '#1F9D66'],
+        ['contributions', 'Contributions', 'income', 'income', 'people-outline', '#1F9D66'],
+        ['other-income', 'Other Income', 'income', 'income', 'sparkles-outline', '#178A5B'],
+        ['rent', 'Rent & Maintenance', 'expense', null, 'home-outline', '#D95D4E'],
+        ['groceries', 'Groceries', 'expense', null, 'cart-outline', '#C2432F'],
+        ['utilities', 'Utilities', 'expense', null, 'flash-outline', '#DE7A6B'],
+        ['food', 'Food & Dining', 'expense', null, 'restaurant-outline', '#D97706'],
+        ['travel', 'Travel', 'expense', null, 'airplane-outline', '#1B7F9E'],
+        ['shopping', 'Shopping', 'expense', null, 'bag-handle-outline', '#C0267A'],
+        ['subscriptions', 'Subscriptions', 'expense', null, 'repeat-outline', '#5B6ABF'],
+        ['gifts', 'Gifts & Occasions', 'expense', null, 'gift-outline', '#B83280'],
+        ['other', 'Other Shared Costs', 'expense', null, 'pricetag-outline', '#C98A1B'],
+      ],
+      company: [
+        ['income', 'Income', 'income', null, 'trending-up-outline', '#1F9D66'],
+        ['client-payments', 'Client Payments', 'income', 'income', 'briefcase-outline', '#1F9D66'],
+        ['other-income', 'Other Income', 'income', 'income', 'sparkles-outline', '#178A5B'],
+        ['office-rent', 'Office Rent', 'expense', null, 'business-outline', '#D95D4E'],
+        ['software', 'Software & Tools', 'expense', null, 'laptop-outline', '#5B6ABF'],
+        ['travel', 'Travel', 'expense', null, 'airplane-outline', '#1B7F9E'],
+        ['food', 'Food & Meetings', 'expense', null, 'restaurant-outline', '#D97706'],
+        ['professional', 'Professional Fees', 'expense', null, 'document-text-outline', '#7C5CD6'],
+        ['marketing', 'Marketing', 'expense', null, 'megaphone-outline', '#C0267A'],
+        ['equipment', 'Equipment', 'expense', null, 'construct-outline', '#C98A1B'],
+        ['utilities', 'Utilities', 'expense', null, 'flash-outline', '#DE7A6B'],
+        ['people', 'Salaries & Contractors', 'expense', null, 'people-outline', '#0F766E'],
+        ['taxes', 'Taxes & Fees', 'expense', null, 'receipt-outline', '#8A5A2B'],
+        ['other', 'Other Expenses', 'expense', null, 'pricetag-outline', '#96600F'],
+      ],
+    };
+  const idFor = (slug: string) =>
+    deriveWorkspaceScopedId(workspaceId, `category:${type}:${slug}`);
+  return specs[type].map(([slug, name, kind, parent, icon, color]) => ({
+    ...createSyncMetadata({
+      id: idFor(slug),
+      household_id: workspaceId,
+      updated_at: timestamp,
+      created_by: ownerId,
+    }),
+    name,
+    kind,
+    parent_id: parent ? idFor(parent) : null,
+    icon,
+    color,
+    is_sample: 0 as const,
+  }));
 }
 
 /**

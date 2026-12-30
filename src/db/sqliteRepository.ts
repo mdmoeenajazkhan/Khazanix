@@ -23,6 +23,7 @@ import {
   type RecurringRenewal,
   type RecurringTemplate,
   type Transaction,
+  type WorkspaceType,
 } from '../types/domain';
 import {
   addMemberError,
@@ -46,6 +47,20 @@ import { resolveOnboardingFlag, sampleAccountsToReflag } from '../utils/onboardi
 import { nextTemplateDue, normalizeTags, parseSplitColumn, parseTagsColumn, splitError } from '../utils/ledger';
 import { goalWriteError, scopedWriteError, wealthWriteError } from '../utils/goals';
 import { normalizeThemePreference } from '../utils/themePreference';
+import {
+  archiveWorkspaceError,
+  archivedWorkspaceWriteError,
+  canManageWorkspace,
+  createWorkspaceError,
+  normalizeWorkspaceRow,
+  prefsAfterWorkspaceSwitch,
+  prepareBackupImportTables,
+  renameWorkspaceError,
+  resolveActiveWorkspaceId,
+  restoreWorkspaceError,
+  visibleWorkspaces,
+  WORKSPACE_ICONS,
+} from '../utils/workspaces';
 import { generateId } from '../utils/id';
 import { createSyncMetadata, nowIsoUtc, resolveLastWriteWins } from '../utils/sync';
 import type {
@@ -68,7 +83,7 @@ import type {
   UpdateTransactionInput,
 } from './repository';
 import { MIGRATIONS } from './schema';
-import { buildBaseCatalog, buildSampleData, buildSampleSecondMember } from './seedData';
+import { buildBaseCatalog, buildSampleData, buildSampleSecondMember, buildWorkspaceCategories } from './seedData';
 
 const DB_NAME = 'khazanix.db';
 const PREFS_KEY = 'khazanix.device_prefs.v1';
@@ -76,6 +91,8 @@ const PREFS_KEY = 'khazanix.device_prefs.v1';
 const DEFAULT_PREFS: DevicePreferences = {
   last_used_account_id: null,
   active_member_id: DEFAULT_OWNER_MEMBER_ID,
+  active_workspace_id: DEFAULT_HOUSEHOLD_ID,
+  active_member_by_workspace: {},
   biometric_lock_enabled: false,
   has_initialized_seed: false,
   has_completed_onboarding: false,
@@ -204,8 +221,8 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
         await txn.runAsync(
           `INSERT OR IGNORE INTO households (
             id, household_id, created_by, updated_at, is_deleted, visibility,
-            name, currency_code, currency_symbol
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            name, currency_code, currency_symbol, workspace_type, icon, status, archived_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             h.id,
             h.household_id,
@@ -216,6 +233,10 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
             h.name,
             h.currency_code,
             h.currency_symbol,
+            h.workspace_type,
+            h.icon,
+            h.status,
+            h.archived_at,
           ]
         );
       }
@@ -224,8 +245,8 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
         await txn.runAsync(
           `INSERT OR IGNORE INTO household_members (
             id, household_id, created_by, updated_at, is_deleted, visibility,
-            display_name, member_label, is_placeholder, role, status, color, joined_at, auth_user_id
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            display_name, member_label, person_id, is_placeholder, role, status, color, joined_at, auth_user_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             m.id,
             m.household_id,
@@ -235,6 +256,7 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
             m.visibility,
             m.display_name,
             m.member_label ?? '',
+            m.person_id ?? m.id,
             m.is_placeholder ?? (m.role === 'owner' ? 0 : 1),
             m.role,
             m.status,
@@ -351,8 +373,12 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
     ]);
 
     return {
-      households,
-      household_members,
+      households: households.map(normalizeWorkspaceRow),
+      household_members: household_members.map((m) => ({
+        ...m,
+        member_label: m.member_label ?? '',
+        person_id: m.person_id || m.id,
+      })),
       accounts,
       categories,
       transactions: transactions.map(decodeTx),
@@ -385,18 +411,50 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
     return next;
   }
 
+  private async getWorkspaces(db: SQLite.SQLiteDatabase): Promise<Household[]> {
+    const rows = await db.getAllAsync<Household>('SELECT * FROM households');
+    return rows.map(normalizeWorkspaceRow);
+  }
+
+  private async activeWorkspace(db: SQLite.SQLiteDatabase): Promise<Household | null> {
+    const workspaces = await this.getWorkspaces(db);
+    const prefs = await this.getPreferences();
+    const id = resolveActiveWorkspaceId(workspaces, prefs.active_workspace_id);
+    return workspaces.find((h) => h.id === id) ?? null;
+  }
+
+  private async workspaceById(
+    db: SQLite.SQLiteDatabase,
+    id: string
+  ): Promise<Household | null> {
+    const row = await db.getFirstAsync<Household>(
+      'SELECT * FROM households WHERE id = ? AND is_deleted = 0 LIMIT 1',
+      [id]
+    );
+    return row ? normalizeWorkspaceRow(row) : null;
+  }
+
   async updateHousehold(patch: {
     name?: string;
     currency_code?: string;
     currency_symbol?: string;
+    actorId?: MemberId;
   }): Promise<void> {
     const db = await this.getDb();
-    const existing = await db.getFirstAsync<Household>(
-      'SELECT * FROM households WHERE id = ? LIMIT 1',
-      [DEFAULT_HOUSEHOLD_ID]
-    );
+    const existing = await this.activeWorkspace(db);
     if (!existing) return;
-
+    if (patch.actorId) {
+      const members = await this.getMembers(db);
+      const actor = members.find(
+        (m) => m.id === patch.actorId && m.household_id === existing.id && m.is_deleted === 0
+      );
+      const error =
+        archivedWorkspaceWriteError(existing) ??
+        (canManageWorkspace(actor?.role)
+          ? null
+          : 'Only the owner or an admin of this workspace can change it.');
+      if (error) throw new Error(error);
+    }
     await db.runAsync(
       `UPDATE households
        SET name = ?, currency_code = ?, currency_symbol = ?, updated_at = ?
@@ -411,8 +469,198 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
     );
   }
 
+  async createWorkspace(input: {
+    name: string;
+    type: WorkspaceType;
+    icon?: string;
+    actorId: MemberId;
+  }): Promise<Household> {
+    const db = await this.getDb();
+    const members = await this.getMembers(db);
+    const actor = members.find(
+      (m) => m.id === input.actorId && m.is_deleted === 0 && m.status === 'active'
+    );
+    const actorWorkspace = actor ? await this.workspaceById(db, actor.household_id) : null;
+    const error = createWorkspaceError({
+      name: input.name,
+      type: input.type,
+      actorRole: actor?.role,
+      actorWorkspaceArchived: actorWorkspace?.status === 'archived',
+    });
+    if (error || !actor || !actorWorkspace) throw new Error(error ?? 'Member not found.');
+    const ts = nowIsoUtc();
+    const workspaceId = generateId();
+    const ownerId = generateId();
+    const workspace: Household = {
+      ...createSyncMetadata({
+        id: workspaceId,
+        household_id: workspaceId,
+        created_by: ownerId,
+        updated_at: ts,
+      }),
+      name: input.name.trim(),
+      currency_code: actorWorkspace.currency_code,
+      currency_symbol: actorWorkspace.currency_symbol,
+      workspace_type: input.type,
+      icon: input.icon?.trim() || WORKSPACE_ICONS[input.type],
+      status: 'active',
+      archived_at: null,
+    };
+    const owner: HouseholdMember = {
+      ...createSyncMetadata({
+        id: ownerId,
+        household_id: workspaceId,
+        created_by: ownerId,
+        updated_at: ts,
+      }),
+      display_name: actor.display_name,
+      member_label: '',
+      person_id: actor.person_id || actor.id,
+      is_placeholder: 0,
+      role: 'owner',
+      status: 'active',
+      color: actor.color,
+      joined_at: ts,
+      auth_user_id: actor.auth_user_id,
+    };
+    const categories = buildWorkspaceCategories(input.type, workspaceId, ownerId, ts);
+    await db.withExclusiveTransactionAsync(async (txn) => {
+      await txn.runAsync(
+        `INSERT INTO households (
+          id, household_id, created_by, updated_at, is_deleted, visibility,
+          name, currency_code, currency_symbol, workspace_type, icon, status, archived_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          workspace.id, workspace.household_id, workspace.created_by, workspace.updated_at,
+          workspace.is_deleted, workspace.visibility, workspace.name,
+          workspace.currency_code, workspace.currency_symbol, workspace.workspace_type,
+          workspace.icon, workspace.status, workspace.archived_at,
+        ]
+      );
+      await txn.runAsync(
+        `INSERT INTO household_members (
+          id, household_id, created_by, updated_at, is_deleted, visibility,
+          display_name, member_label, person_id, is_placeholder, role, status, color, joined_at, auth_user_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          owner.id, owner.household_id, owner.created_by, owner.updated_at,
+          owner.is_deleted, owner.visibility, owner.display_name, owner.member_label,
+          owner.person_id, owner.is_placeholder, owner.role, owner.status, owner.color,
+          owner.joined_at, owner.auth_user_id,
+        ]
+      );
+      for (const c of categories) {
+        await txn.runAsync(
+          `INSERT OR IGNORE INTO categories (
+            id, household_id, created_by, updated_at, is_deleted, visibility,
+            name, parent_id, kind, icon, color, is_sample
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            c.id, c.household_id, c.created_by, c.updated_at, c.is_deleted,
+            c.visibility, c.name, c.parent_id, c.kind, c.icon, c.color, c.is_sample,
+          ]
+        );
+      }
+    });
+    await this.switchWorkspace(workspaceId);
+    return workspace;
+  }
+
+  async renameWorkspace(input: {
+    id: string;
+    name: string;
+    icon?: string;
+    actorId: MemberId;
+  }): Promise<Household> {
+    const db = await this.getDb();
+    const target = await this.workspaceById(db, input.id);
+    if (!target) throw new Error('Workspace not found.');
+    const members = await this.getMembers(db);
+    const actor = members.find(
+      (m) => m.id === input.actorId && m.household_id === input.id && m.is_deleted === 0
+    );
+    const error = renameWorkspaceError({
+      name: input.name,
+      actorRole: actor?.role,
+      archived: target.status === 'archived',
+    });
+    if (error) throw new Error(error);
+    const updated: Household = {
+      ...target,
+      name: input.name.trim(),
+      icon: input.icon?.trim() || target.icon,
+      updated_at: nowIsoUtc(),
+    };
+    await db.runAsync(
+      'UPDATE households SET name = ?, icon = ?, updated_at = ? WHERE id = ?',
+      [updated.name, updated.icon, updated.updated_at, updated.id]
+    );
+    return updated;
+  }
+
+  async archiveWorkspace(input: { id: string; actorId: MemberId }): Promise<void> {
+    const db = await this.getDb();
+    const members = await this.getMembers(db);
+    const actor = members.find(
+      (m) => m.id === input.actorId && m.household_id === input.id && m.is_deleted === 0
+    );
+    const workspaces = await this.getWorkspaces(db);
+    const error = archiveWorkspaceError({
+      households: workspaces,
+      workspaceId: input.id,
+      actorRole: actor?.role,
+    });
+    if (error) throw new Error(error);
+    const ts = nowIsoUtc();
+    await db.runAsync(
+      "UPDATE households SET status = 'archived', archived_at = ?, updated_at = ? WHERE id = ?",
+      [ts, ts, input.id]
+    );
+    const prefs = await this.getPreferences();
+    if (prefs.active_workspace_id === input.id) {
+      const next = visibleWorkspaces(await this.getWorkspaces(db)).find(
+        (h) => h.status === 'active'
+      );
+      if (next) await this.switchWorkspace(next.id);
+    }
+  }
+
+  async restoreWorkspace(input: { id: string; actorId: MemberId }): Promise<void> {
+    const db = await this.getDb();
+    const members = await this.getMembers(db);
+    const actor = members.find(
+      (m) => m.id === input.actorId && m.household_id === input.id && m.is_deleted === 0
+    );
+    const error = restoreWorkspaceError({
+      households: await this.getWorkspaces(db),
+      workspaceId: input.id,
+      actorRole: actor?.role,
+    });
+    if (error) throw new Error(error);
+    await db.runAsync(
+      "UPDATE households SET status = 'active', archived_at = NULL, updated_at = ? WHERE id = ?",
+      [nowIsoUtc(), input.id]
+    );
+  }
+
+  async switchWorkspace(id: string): Promise<DevicePreferences> {
+    const db = await this.getDb();
+    if (!(await this.workspaceById(db, id))) throw new Error('Workspace not found.');
+    const next = prefsAfterWorkspaceSwitch(
+      await this.getPreferences(),
+      id,
+      await this.getMembers(db)
+    );
+    return this.updatePreferences(next);
+  }
+
   private async getMembers(db: SQLite.SQLiteDatabase): Promise<HouseholdMember[]> {
-    return db.getAllAsync<HouseholdMember>('SELECT * FROM household_members');
+    const rows = await db.getAllAsync<HouseholdMember>('SELECT * FROM household_members');
+    return rows.map((m) => ({
+      ...m,
+      member_label: m.member_label ?? '',
+      person_id: m.person_id || m.id,
+    }));
   }
 
   async addMember(input: {
@@ -424,28 +672,40 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
   }): Promise<HouseholdMember> {
     const db = await this.getDb();
     const members = await this.getMembers(db);
+    const actor = members.find((m) => m.id === input.actorId);
+    const archived = actor
+      ? archivedWorkspaceWriteError(await this.workspaceById(db, actor.household_id))
+      : null;
+    if (archived) throw new Error(archived);
     const error = addMemberError(members, input.actorId, input.name, input.role, input.member_label ?? '');
-    if (error) throw new Error(error);
+    if (error || !actor) throw new Error(error ?? 'Member not found.');
     const ts = nowIsoUtc();
+    const memberId = generateId();
     const member: HouseholdMember = {
-      ...createSyncMetadata({ id: generateId(), created_by: input.actorId, updated_at: ts }),
+      ...createSyncMetadata({
+        id: memberId,
+        household_id: actor.household_id,
+        created_by: input.actorId,
+        updated_at: ts,
+      }),
       display_name: input.name.trim(),
       member_label: input.member_label?.trim() ?? '',
+      person_id: memberId,
       is_placeholder: input.is_placeholder ?? 1,
       role: input.role,
       status: 'active',
-      color: nextMemberColor(members),
+      color: nextMemberColor(members.filter((m) => m.household_id === actor.household_id)),
       joined_at: ts,
       auth_user_id: null,
     };
     await db.runAsync(
       `INSERT INTO household_members (
         id, household_id, created_by, updated_at, is_deleted, visibility,
-        display_name, member_label, is_placeholder, role, status, color, joined_at, auth_user_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        display_name, member_label, person_id, is_placeholder, role, status, color, joined_at, auth_user_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         member.id, member.household_id, member.created_by, member.updated_at,
-        member.is_deleted, member.visibility, member.display_name, member.member_label, member.is_placeholder, member.role,
+        member.is_deleted, member.visibility, member.display_name, member.member_label, member.person_id, member.is_placeholder, member.role,
         member.status, member.color, member.joined_at, member.auth_user_id,
       ]
     );
@@ -462,6 +722,11 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
   }): Promise<HouseholdMember> {
     const db = await this.getDb();
     const members = await this.getMembers(db);
+    const actorRow = members.find((m) => m.id === input.actorId);
+    const archived = actorRow
+      ? archivedWorkspaceWriteError(await this.workspaceById(db, actorRow.household_id))
+      : null;
+    if (archived) throw new Error(archived);
     const error = updateMemberError(members, input.actorId, input.id, input);
     if (error) throw new Error(error);
     const member = members.find((m) => m.id === input.id);
@@ -476,7 +741,8 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
       updated_at: nowIsoUtc(),
     };
     const invariant = ownerInvariantError(
-      members.map((m) => (m.id === updated.id ? updated : m))
+      members.map((m) => (m.id === updated.id ? updated : m)),
+      member.household_id
     );
     if (invariant) throw new Error(invariant);
     await db.runAsync(
@@ -492,8 +758,14 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
   async removeMember(input: { id: MemberId; actorId: MemberId }): Promise<void> {
     const db = await this.getDb();
     const members = await this.getMembers(db);
+    const actorRow = members.find((m) => m.id === input.actorId);
+    const archived = actorRow
+      ? archivedWorkspaceWriteError(await this.workspaceById(db, actorRow.household_id))
+      : null;
+    if (archived) throw new Error(archived);
     const error = removeMemberError(members, input.actorId, input.id);
     if (error) throw new Error(error);
+    const member = members.find((m) => m.id === input.id);
     // Soft-delete only: their entries stay attributed to them.
     await db.runAsync(
       `UPDATE household_members
@@ -501,9 +773,11 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
       [nowIsoUtc(), input.id]
     );
     const prefs = await this.getPreferences();
-    if (prefs.active_member_id === input.id) {
+    if (prefs.active_member_id === input.id && member) {
       const owner = members.find(
-        (m) => m.is_deleted === 0 && m.status === 'active' && m.role === 'owner'
+        (m) =>
+          m.is_deleted === 0 && m.status === 'active' && m.role === 'owner' &&
+          m.household_id === member.household_id
       );
       if (owner) await this.updatePreferences({ active_member_id: owner.id });
     }
@@ -513,26 +787,99 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
     const db = await this.getDb();
     const trimmed = displayName.trim();
     if (!trimmed) return;
+    const member = await db.getFirstAsync<HouseholdMember>(
+      'SELECT * FROM household_members WHERE id = ? LIMIT 1',
+      [memberId]
+    );
+    if (!member) return;
+    if (archivedWorkspaceWriteError(await this.workspaceById(db, member.household_id))) return;
     await db.runAsync(
-      `UPDATE household_members
-       SET display_name = ?, updated_at = ?
-       WHERE household_id = ? AND id = ?`,
-      [trimmed, nowIsoUtc(), DEFAULT_HOUSEHOLD_ID, memberId]
+      'UPDATE household_members SET display_name = ?, updated_at = ? WHERE id = ?',
+      [trimmed, nowIsoUtc(), memberId]
     );
   }
 
-  /** Viewer/unknown-author write guard (repository-level, both impls). */
-  private async assertCanAuthor(db: SQLite.SQLiteDatabase, authorId: MemberId): Promise<void> {
-    const error = authorWriteError(await this.getMembers(db), authorId);
+  /**
+   * Viewer/unknown-author + workspace write guard (both impls): author
+   * must be a writable member of the ACTIVE, non-archived workspace.
+   * Returns the workspace id new rows belong to.
+   */
+  private async assertCanAuthor(
+    db: SQLite.SQLiteDatabase,
+    authorId: MemberId
+  ): Promise<string> {
+    const workspace = await this.activeWorkspace(db);
+    if (!workspace) throw new Error('No workspace is open.');
+    const archived = archivedWorkspaceWriteError(workspace);
+    if (archived) throw new Error(archived);
+    const members = await this.getMembers(db);
+    const author = members.find((m) => m.id === authorId);
+    if (author && author.household_id !== workspace.id) {
+      throw new Error('That member is not in this workspace. Switch workspace first.');
+    }
+    const error = authorWriteError(
+      members.filter((m) => m.household_id === workspace.id),
+      authorId
+    );
     if (error) throw new Error(error);
+    return workspace.id;
+  }
+
+  /** Existing-row guard by id: row must be in the active, non-archived workspace. */
+  private async assertRowIdWritable(
+    db: SQLite.SQLiteDatabase,
+    table: string,
+    id: string
+  ): Promise<void> {
+    const row = await db.getFirstAsync<{ household_id: string }>(
+      `SELECT household_id FROM ${table} WHERE id = ? LIMIT 1`,
+      [id]
+    );
+    if (!row) return;
+    const workspace = await this.activeWorkspace(db);
+    if (!workspace || row.household_id !== workspace.id) {
+      throw new Error('That record is in another workspace. Switch workspace first.');
+    }
+    const archived = archivedWorkspaceWriteError(workspace);
+    if (archived) throw new Error(archived);
+  }
+
+  private assertRowWritableSync(
+    workspace: Household | null,
+    row: { household_id: string }
+  ): void {
+    if (!workspace || row.household_id !== workspace.id) {
+      throw new Error('That record is in another workspace. Switch workspace first.');
+    }
+    const archived = archivedWorkspaceWriteError(workspace);
+    if (archived) throw new Error(archived);
+  }
+
+  /** Referenced rows must live in the same workspace. */
+  private async assertRefsInWorkspace(
+    db: SQLite.SQLiteDatabase,
+    workspaceId: string,
+    refs: { table: string; id: string | null | undefined; label: string }[]
+  ): Promise<void> {
+    for (const ref of refs) {
+      if (!ref.id) continue;
+      const row = await db.getFirstAsync<{ household_id: string }>(
+        `SELECT household_id FROM ${ref.table} WHERE id = ? LIMIT 1`,
+        [ref.id]
+      );
+      if (!row || row.household_id !== workspaceId) {
+        throw new Error(`That ${ref.label} is not in this workspace.`);
+      }
+    }
   }
 
   async createAccount(input: CreateAccountInput): Promise<Account> {
     const db = await this.getDb();
-    await this.assertCanAuthor(db, input.created_by);
+    const workspaceId = await this.assertCanAuthor(db, input.created_by);
     const record: Account = {
       ...createSyncMetadata({
         id: generateId(),
+        household_id: workspaceId,
         created_by: input.created_by,
         visibility: input.visibility ?? 'shared',
       }),
@@ -569,12 +916,21 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
 
   async createTransaction(input: CreateTransactionInput): Promise<Transaction> {
     const db = await this.getDb();
-    await this.assertCanAuthor(db, input.created_by);
+    const workspaceId = await this.assertCanAuthor(db, input.created_by);
     const sErr = splitError(Math.abs(input.amount), input.split_lines ?? []);
     if (sErr) throw new Error(sErr);
+    await this.assertRefsInWorkspace(db, workspaceId, [
+      { table: 'accounts', id: input.account_id, label: 'account' },
+      { table: 'categories', id: input.category_id, label: 'category' },
+      { table: 'recurring_renewals', id: input.renewal_id, label: 'renewal' },
+      ...(input.split_lines ?? []).map((line) => ({
+        table: 'categories', id: line.category_id, label: 'category',
+      })),
+    ]);
     const record: Transaction = {
       ...createSyncMetadata({
         id: generateId(),
+        household_id: workspaceId,
         created_by: input.created_by,
         visibility: input.visibility ?? 'shared',
       }),
@@ -631,6 +987,14 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
       [input.id]
     );
     if (!existingRow) throw new Error('Entry not found.');
+    this.assertRowWritableSync(await this.activeWorkspace(db), existingRow);
+    await this.assertRefsInWorkspace(db, existingRow.household_id, [
+      { table: 'accounts', id: input.account_id, label: 'account' },
+      { table: 'categories', id: input.category_id, label: 'category' },
+      ...(input.split_lines ?? []).map((line) => ({
+        table: 'categories', id: line.category_id, label: 'category',
+      })),
+    ]);
     const existing = decodeTx(existingRow);
     const updated = applyTransactionUpdate(
       existing,
@@ -668,6 +1032,7 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
 
   async softDeleteTransaction(id: string): Promise<void> {
     const db = await this.getDb();
+    await this.assertRowIdWritable(db, 'transactions', id);
     await db.runAsync('UPDATE transactions SET is_deleted = 1, updated_at = ? WHERE id = ?', [
       nowIsoUtc(),
       id,
@@ -676,6 +1041,7 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
 
   async restoreTransaction(id: string): Promise<void> {
     const db = await this.getDb();
+    await this.assertRowIdWritable(db, 'transactions', id);
     await db.runAsync('UPDATE transactions SET is_deleted = 0, updated_at = ? WHERE id = ?', [
       nowIsoUtc(),
       id,
@@ -684,10 +1050,15 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
 
   async createRenewal(input: CreateRenewalInput): Promise<RecurringRenewal> {
     const db = await this.getDb();
-    await this.assertCanAuthor(db, input.created_by);
+    const workspaceId = await this.assertCanAuthor(db, input.created_by);
+    await this.assertRefsInWorkspace(db, workspaceId, [
+      { table: 'categories', id: input.category_id, label: 'category' },
+      { table: 'accounts', id: input.account_id, label: 'account' },
+    ]);
     const record: RecurringRenewal = {
       ...createSyncMetadata({
         id: generateId(),
+        household_id: workspaceId,
         created_by: input.created_by,
         visibility: input.visibility ?? 'shared',
       }),
@@ -747,6 +1118,10 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
     if (!renewal) {
       throw new Error('Renewal not found.');
     }
+    this.assertRowWritableSync(await this.activeWorkspace(db), renewal);
+    await this.assertRefsInWorkspace(db, renewal.household_id, [
+      { table: 'accounts', id: options.accountId, label: 'account' },
+    ]);
 
     const ts = nowIsoUtc();
     const nextDueDate = advanceRenewalDueDate(renewal.next_due_date, renewal.frequency);
@@ -771,7 +1146,7 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             txId,
-            DEFAULT_HOUSEHOLD_ID,
+            renewal.household_id,
             options.createdBy,
             ts,
             0,
@@ -785,6 +1160,8 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
             renewal.policy_number ? `Policy/Ref: ${renewal.policy_number}` : renewal.notes,
             null,
             renewal.id,
+            '[]',
+            '[]',
             0,
           ]
         );
@@ -794,6 +1171,7 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
 
   async softDeleteRenewal(id: string): Promise<void> {
     const db = await this.getDb();
+    await this.assertRowIdWritable(db, 'recurring_renewals', id);
     await db.runAsync('UPDATE recurring_renewals SET is_deleted = 1, updated_at = ? WHERE id = ?', [
       nowIsoUtc(),
       id,
@@ -807,6 +1185,11 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
       [input.id]
     );
     if (!existing) throw new Error('Renewal not found.');
+    this.assertRowWritableSync(await this.activeWorkspace(db), existing);
+    await this.assertRefsInWorkspace(db, existing.household_id, [
+      { table: 'categories', id: input.category_id, label: 'category' },
+      { table: 'accounts', id: input.account_id, label: 'account' },
+    ]);
     const updated = applyRenewalUpdate(
       existing,
       {
@@ -842,6 +1225,7 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
 
   async restoreRenewal(id: string): Promise<void> {
     const db = await this.getDb();
+    await this.assertRowIdWritable(db, 'recurring_renewals', id);
     await db.runAsync('UPDATE recurring_renewals SET is_deleted = 0, updated_at = ? WHERE id = ?', [
       nowIsoUtc(),
       id,
@@ -850,10 +1234,18 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
 
   async createAttachment(input: CreateAttachmentInput): Promise<Attachment> {
     const db = await this.getDb();
-    await this.assertCanAuthor(db, input.created_by);
+    const workspaceId = await this.assertCanAuthor(db, input.created_by);
+    await this.assertRefsInWorkspace(db, workspaceId, [
+      {
+        table: input.linked_entity_type === 'renewal' ? 'recurring_renewals' : 'transactions',
+        id: input.linked_entity_id,
+        label: 'linked record',
+      },
+    ]);
     const record: Attachment = {
       ...createSyncMetadata({
         id: generateId(),
+        household_id: workspaceId,
         created_by: input.created_by,
         visibility: input.visibility ?? 'shared',
       }),
@@ -903,6 +1295,7 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
 
   async softDeleteAttachment(id: string): Promise<void> {
     const db = await this.getDb();
+    await this.assertRowIdWritable(db, 'attachments', id);
     await db.runAsync('UPDATE attachments SET is_deleted = 1, updated_at = ? WHERE id = ?', [
       nowIsoUtc(),
       id,
@@ -916,6 +1309,14 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
       [input.id]
     );
     if (!existing) throw new Error('Vault item not found.');
+    this.assertRowWritableSync(await this.activeWorkspace(db), existing);
+    await this.assertRefsInWorkspace(db, existing.household_id, [
+      {
+        table: input.linked_entity_type === 'renewal' ? 'recurring_renewals' : 'transactions',
+        id: input.linked_entity_id,
+        label: 'linked record',
+      },
+    ]);
     const updated = applyAttachmentUpdate(
       existing,
       {
@@ -944,7 +1345,8 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
         updated.title, updated.attachment_type, updated.linked_entity_type,
         updated.linked_entity_id, updated.file_name, updated.mime_type,
         updated.local_file_uri, updated.provider, updated.policy_number,
-        updated.notes, updated.visibility, updated.updated_at, updated.id,
+        updated.notes, updated.expiry_date ?? null, updated.visibility,
+        updated.updated_at, updated.id,
       ]
     );
     return updated;
@@ -952,6 +1354,7 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
 
   async restoreAttachment(id: string): Promise<void> {
     const db = await this.getDb();
+    await this.assertRowIdWritable(db, 'attachments', id);
     await db.runAsync('UPDATE attachments SET is_deleted = 0, updated_at = ? WHERE id = ?', [
       nowIsoUtc(),
       id,
@@ -961,21 +1364,28 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
 
   async createBudget(input: CreateBudgetInput): Promise<CategoryBudget> {
     const db = await this.getDb();
-    const [members, budgets, categories] = await Promise.all([
+    const workspaceId = await this.assertCanAuthor(db, input.created_by);
+    const [allMembers, allBudgets, allCategories] = await Promise.all([
       this.getMembers(db),
       db.getAllAsync<CategoryBudget>('SELECT * FROM category_budgets'),
       db.getAllAsync<Category>('SELECT * FROM categories'),
     ]);
-    const error = budgetWriteError(members, budgets, categories, {
-      actorId: input.created_by,
+    const error = budgetWriteError(
+      allMembers.filter((m) => m.household_id === workspaceId),
+      allBudgets.filter((b) => b.household_id === workspaceId),
+      allCategories.filter((c) => c.household_id === workspaceId),
+      {
+        actorId: input.created_by,
       category_id: input.category_id,
       member_id: input.member_id,
-      monthly_amount: input.monthly_amount,
-    });
+        monthly_amount: input.monthly_amount,
+      }
+    );
     if (error) throw new Error(error);
     const record: CategoryBudget = {
       ...createSyncMetadata({
         id: generateId(),
+        household_id: workspaceId,
         created_by: input.created_by,
         visibility: input.member_id === null ? 'shared' : 'private',
       }),
@@ -1006,6 +1416,8 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
       [input.id]
     );
     if (!existing) throw new Error('Budget not found.');
+    this.assertRowWritableSync(await this.activeWorkspace(db), existing);
+    await this.assertCanAuthor(db, input.actorId);
     const [members, budgets, categories] = await Promise.all([
       this.getMembers(db),
       db.getAllAsync<CategoryBudget>('SELECT * FROM category_budgets'),
@@ -1044,6 +1456,7 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
 
   async softDeleteBudget(id: string, actorId: MemberId): Promise<void> {
     const db = await this.getDb();
+    await this.assertRowIdWritable(db, 'category_budgets', id);
     await this.assertCanAuthor(db, actorId);
     await db.runAsync('UPDATE category_budgets SET is_deleted = 1, updated_at = ? WHERE id = ?', [
       nowIsoUtc(),
@@ -1053,6 +1466,7 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
 
   async restoreBudget(id: string, actorId: MemberId): Promise<void> {
     const db = await this.getDb();
+    await this.assertRowIdWritable(db, 'category_budgets', id);
     await this.assertCanAuthor(db, actorId);
     const existing = await db.getFirstAsync<CategoryBudget>(
       'SELECT * FROM category_budgets WHERE id = ? LIMIT 1',
@@ -1068,9 +1482,13 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
 
   async createTemplate(input: TemplateInput): Promise<RecurringTemplate> {
     const db = await this.getDb();
-    await this.assertCanAuthor(db, input.created_by);
+    const workspaceId = await this.assertCanAuthor(db, input.created_by);
+    await this.assertRefsInWorkspace(db, workspaceId, [
+      { table: 'accounts', id: input.account_id, label: 'account' },
+      { table: 'categories', id: input.category_id, label: 'category' },
+    ]);
     const record: RecurringTemplate = {
-      ...createSyncMetadata({ id: generateId(), created_by: input.created_by, visibility: input.visibility ?? 'shared' }),
+      ...createSyncMetadata({ id: generateId(), household_id: workspaceId, created_by: input.created_by, visibility: input.visibility ?? 'shared' }),
       account_id: input.account_id, category_id: input.category_id, type: input.type,
       amount: Math.abs(input.amount), title: input.title.trim(), notes: input.notes?.trim() || null,
       tags: normalizeTags(input.tags ?? []), frequency: input.frequency,
@@ -1088,9 +1506,14 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
   }
   async updateTemplate(id: string, input: TemplateInput): Promise<RecurringTemplate> {
     const db = await this.getDb();
-    await this.assertCanAuthor(db, input.created_by);
+    const workspaceId = await this.assertCanAuthor(db, input.created_by);
     const row = await db.getFirstAsync<TemplateRow>('SELECT * FROM recurring_templates WHERE id = ? LIMIT 1', [id]);
     if (!row) throw new Error('Template not found.');
+    this.assertRowWritableSync(await this.activeWorkspace(db), row);
+    await this.assertRefsInWorkspace(db, workspaceId, [
+      { table: 'accounts', id: input.account_id, label: 'account' },
+      { table: 'categories', id: input.category_id, label: 'category' },
+    ]);
     const updated: RecurringTemplate = { ...decodeTemplate(row),
       account_id: input.account_id, category_id: input.category_id, type: input.type,
       amount: Math.abs(input.amount), title: input.title.trim(), notes: input.notes?.trim() || null,
@@ -1105,17 +1528,20 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
     return updated;
   }
   async softDeleteTemplate(id: string, actorId: MemberId): Promise<void> {
-    const db = await this.getDb(); await this.assertCanAuthor(db, actorId);
+    const db = await this.getDb();
+    await this.assertRowIdWritable(db, 'recurring_templates', id); await this.assertCanAuthor(db, actorId);
     await db.runAsync('UPDATE recurring_templates SET is_deleted=1, updated_at=? WHERE id=?', [nowIsoUtc(), id]);
   }
   async restoreTemplate(id: string, actorId: MemberId): Promise<void> {
-    const db = await this.getDb(); await this.assertCanAuthor(db, actorId);
+    const db = await this.getDb();
+    await this.assertRowIdWritable(db, 'recurring_templates', id); await this.assertCanAuthor(db, actorId);
     await db.runAsync('UPDATE recurring_templates SET is_deleted=0, updated_at=? WHERE id=?', [nowIsoUtc(), id]);
   }
   async confirmTemplate(id: string, actorId: MemberId, todayIso: string): Promise<Transaction> {
     const db = await this.getDb(); await this.assertCanAuthor(db, actorId);
     const row = await db.getFirstAsync<TemplateRow>('SELECT * FROM recurring_templates WHERE id=? AND is_deleted=0 LIMIT 1', [id]);
     if (!row) throw new Error('Template not found.');
+    this.assertRowWritableSync(await this.activeWorkspace(db), row);
     const t = decodeTemplate(row);
     const tx = await this.createTransaction({
       account_id: t.account_id, category_id: t.category_id, type: t.type, amount: t.amount,
@@ -1130,16 +1556,18 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
     const db = await this.getDb(); await this.assertCanAuthor(db, actorId);
     const row = await db.getFirstAsync<TemplateRow>('SELECT * FROM recurring_templates WHERE id=? AND is_deleted=0 LIMIT 1', [id]);
     if (!row) throw new Error('Template not found.');
+    this.assertRowWritableSync(await this.activeWorkspace(db), row);
     await db.runAsync('UPDATE recurring_templates SET next_due_date=?, updated_at=? WHERE id=?',
       [nextTemplateDue(decodeTemplate(row), todayIso), nowIsoUtc(), id]);
   }
 
   async createGoal(input: GoalInput): Promise<SavingsGoal> {
     const db = await this.getDb();
+    const workspaceId = await this.assertCanAuthor(db, input.created_by);
     const error = goalWriteError(await this.getMembers(db), input.created_by, input);
     if (error) throw new Error(error);
     const record: SavingsGoal = {
-      ...createSyncMetadata({ id: generateId(), created_by: input.created_by,
+      ...createSyncMetadata({ id: generateId(), household_id: workspaceId, created_by: input.created_by,
         visibility: input.member_id === null ? 'shared' : 'private' }),
       name: input.name.trim(), icon: input.icon ?? 'flag-outline',
       target_amount: Math.abs(input.target_amount), target_date: input.target_date ?? null,
@@ -1159,6 +1587,8 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
     const db = await this.getDb();
     const existing = await db.getFirstAsync<SavingsGoal>('SELECT * FROM savings_goals WHERE id = ? LIMIT 1', [input.id]);
     if (!existing) throw new Error('Goal not found.');
+    this.assertRowWritableSync(await this.activeWorkspace(db), existing);
+    await this.assertCanAuthor(db, input.created_by);
     const error = goalWriteError(await this.getMembers(db), input.created_by,
       { ...input, member_id: existing.member_id });
     if (error) throw new Error(error);
@@ -1176,23 +1606,30 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
     return updated;
   }
   async softDeleteGoal(id: string, actorId: MemberId): Promise<void> {
-    const db = await this.getDb(); await this.assertCanAuthor(db, actorId);
+    const db = await this.getDb();
+    await this.assertRowIdWritable(db, 'savings_goals', id); await this.assertCanAuthor(db, actorId);
     await db.runAsync('UPDATE savings_goals SET is_deleted=1, updated_at=? WHERE id=?', [nowIsoUtc(), id]);
   }
   async restoreGoal(id: string, actorId: MemberId): Promise<void> {
-    const db = await this.getDb(); await this.assertCanAuthor(db, actorId);
+    const db = await this.getDb();
+    await this.assertRowIdWritable(db, 'savings_goals', id); await this.assertCanAuthor(db, actorId);
     await db.runAsync('UPDATE savings_goals SET is_deleted=0, updated_at=? WHERE id=?', [nowIsoUtc(), id]);
   }
   async addContribution(input: ContributionInput): Promise<GoalContribution> {
     const db = await this.getDb();
+    const workspaceId = await this.assertCanAuthor(db, input.created_by);
     const goal = await db.getFirstAsync<SavingsGoal>(
       'SELECT * FROM savings_goals WHERE id=? AND is_deleted=0 LIMIT 1', [input.goal_id]);
     if (!goal) throw new Error('Goal not found.');
+    this.assertRowWritableSync(await this.activeWorkspace(db), goal);
+    await this.assertRefsInWorkspace(db, workspaceId, [
+      { table: 'transactions', id: input.transaction_id, label: 'entry' },
+    ]);
     const error = scopedWriteError(await this.getMembers(db), input.created_by, goal.member_id, 'goals');
     if (error) throw new Error(error);
     if (!input.amount) throw new Error('Enter an amount above 0.');
     const record: GoalContribution = {
-      ...createSyncMetadata({ id: generateId(), created_by: input.created_by, visibility: goal.visibility }),
+      ...createSyncMetadata({ id: generateId(), household_id: workspaceId, created_by: input.created_by, visibility: goal.visibility }),
       goal_id: goal.id, amount: input.amount, occurred_at: input.occurred_at,
       note: input.note?.trim() || null, transaction_id: input.transaction_id ?? null, is_sample: 0,
     };
@@ -1206,19 +1643,22 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
     return record;
   }
   async softDeleteContribution(id: string, actorId: MemberId): Promise<void> {
-    const db = await this.getDb(); await this.assertCanAuthor(db, actorId);
+    const db = await this.getDb();
+    await this.assertRowIdWritable(db, 'goal_contributions', id); await this.assertCanAuthor(db, actorId);
     await db.runAsync('UPDATE goal_contributions SET is_deleted=1, updated_at=? WHERE id=?', [nowIsoUtc(), id]);
   }
   async restoreContribution(id: string, actorId: MemberId): Promise<void> {
-    const db = await this.getDb(); await this.assertCanAuthor(db, actorId);
+    const db = await this.getDb();
+    await this.assertRowIdWritable(db, 'goal_contributions', id); await this.assertCanAuthor(db, actorId);
     await db.runAsync('UPDATE goal_contributions SET is_deleted=0, updated_at=? WHERE id=?', [nowIsoUtc(), id]);
   }
   async createWealthItem(input: WealthInput): Promise<WealthItem> {
     const db = await this.getDb();
+    const workspaceId = await this.assertCanAuthor(db, input.created_by);
     const error = wealthWriteError(await this.getMembers(db), input.created_by, input);
     if (error) throw new Error(error);
     const record: WealthItem = {
-      ...createSyncMetadata({ id: generateId(), created_by: input.created_by,
+      ...createSyncMetadata({ id: generateId(), household_id: workspaceId, created_by: input.created_by,
         visibility: input.member_id === null ? 'shared' : 'private' }),
       name: input.name.trim(), kind: input.kind, category: input.category,
       member_id: input.member_id, value: Math.abs(input.value),
@@ -1237,6 +1677,8 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
     const db = await this.getDb();
     const existing = await db.getFirstAsync<WealthItem>('SELECT * FROM wealth_items WHERE id = ? LIMIT 1', [id]);
     if (!existing) throw new Error('Entry not found.');
+    this.assertRowWritableSync(await this.activeWorkspace(db), existing);
+    await this.assertCanAuthor(db, input.created_by);
     const error = wealthWriteError(await this.getMembers(db), input.created_by,
       { ...input, member_id: existing.member_id });
     if (error) throw new Error(error);
@@ -1251,19 +1693,22 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
     return updated;
   }
   async softDeleteWealthItem(id: string, actorId: MemberId): Promise<void> {
-    const db = await this.getDb(); await this.assertCanAuthor(db, actorId);
+    const db = await this.getDb();
+    await this.assertRowIdWritable(db, 'wealth_items', id); await this.assertCanAuthor(db, actorId);
     await db.runAsync('UPDATE wealth_items SET is_deleted=1, updated_at=? WHERE id=?', [nowIsoUtc(), id]);
   }
   async restoreWealthItem(id: string, actorId: MemberId): Promise<void> {
-    const db = await this.getDb(); await this.assertCanAuthor(db, actorId);
+    const db = await this.getDb();
+    await this.assertRowIdWritable(db, 'wealth_items', id); await this.assertCanAuthor(db, actorId);
     await db.runAsync('UPDATE wealth_items SET is_deleted=0, updated_at=? WHERE id=?', [nowIsoUtc(), id]);
   }
   async saveNetWorthSnapshot(input: SnapshotInput): Promise<NetWorthSnapshot> {
     const db = await this.getDb();
+    const workspaceId = await this.assertCanAuthor(db, input.created_by);
     const error = scopedWriteError(await this.getMembers(db), input.created_by, input.member_id, 'snapshots');
     if (error) throw new Error(error);
     const record: NetWorthSnapshot = {
-      ...createSyncMetadata({ id: generateId(), created_by: input.created_by,
+      ...createSyncMetadata({ id: generateId(), household_id: workspaceId, created_by: input.created_by,
         visibility: input.member_id === null ? 'shared' : 'private' }),
       member_id: input.member_id, snapshot_date: input.snapshot_date,
       assets_total: input.assets_total, liabilities_total: input.liabilities_total,
@@ -1280,34 +1725,55 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
     return record;
   }
   async softDeleteSnapshot(id: string, actorId: MemberId): Promise<void> {
-    const db = await this.getDb(); await this.assertCanAuthor(db, actorId);
+    const db = await this.getDb();
+    await this.assertRowIdWritable(db, 'net_worth_snapshots', id); await this.assertCanAuthor(db, actorId);
     await db.runAsync('UPDATE net_worth_snapshots SET is_deleted=1, updated_at=? WHERE id=?', [nowIsoUtc(), id]);
   }
 
   private async loadSampleDataInternal(db: SQLite.SQLiteDatabase): Promise<void> {
     await this.ensureBaseCatalog(db);
-    // Demo entries need a second member: reuse an existing non-owner, or
-    // add the stable sample member (renameable/removable like any member).
+    const workspace = await this.activeWorkspace(db);
+    if (!workspace) throw new Error('No workspace is open.');
+    const archived = archivedWorkspaceWriteError(workspace);
+    if (archived) throw new Error(archived);
     const members = await this.getMembers(db);
+    const owner = members.find(
+      (m) => m.household_id === workspace.id && m.is_deleted === 0 &&
+        m.status === 'active' && m.role === 'owner'
+    );
+    if (!owner) throw new Error('This workspace has no owner.');
+    // Sample rows reference the household category template for this workspace.
+    for (const c of buildWorkspaceCategories('household', workspace.id, owner.id)) {
+      await db.runAsync(
+        `INSERT OR IGNORE INTO categories (
+          id, household_id, created_by, updated_at, is_deleted, visibility,
+          name, parent_id, kind, icon, color, is_sample
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [c.id, c.household_id, c.created_by, c.updated_at, c.is_deleted,
+         c.visibility, c.name, c.parent_id, c.kind, c.icon, c.color, c.is_sample]
+      );
+    }
+    // Demo entries need a second member in THIS workspace.
     let second = members.find(
-      (m) => m.is_deleted === 0 && m.status === 'active' && m.role !== 'owner'
+      (m) => m.household_id === workspace.id && m.is_deleted === 0 &&
+        m.status === 'active' && m.role !== 'owner'
     );
     if (!second) {
-      second = buildSampleSecondMember();
+      second = buildSampleSecondMember(nowIsoUtc(), workspace.id, owner.id);
       await db.runAsync(
         `INSERT INTO household_members (
           id, household_id, created_by, updated_at, is_deleted, visibility,
-          display_name, member_label, is_placeholder, role, status, color, joined_at, auth_user_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          display_name, member_label, person_id, is_placeholder, role, status, color, joined_at, auth_user_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET is_deleted = 0, status = 'active'`,
         [
           second.id, second.household_id, second.created_by, second.updated_at,
-          second.is_deleted, second.visibility, second.display_name, second.member_label, second.is_placeholder, second.role,
+          second.is_deleted, second.visibility, second.display_name, second.member_label, second.person_id, second.is_placeholder, second.role,
           second.status, second.color, second.joined_at, second.auth_user_id,
         ]
       );
     }
-    const sample = buildSampleData(new Date(), second.id);
+    const sample = buildSampleData(new Date(), second.id, workspace.id, owner.id);
 
     await db.withExclusiveTransactionAsync(async (txn) => {
       for (const a of sample.accounts) {
@@ -1472,31 +1938,55 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
 
   async clearSampleData(): Promise<void> {
     const db = await this.getDb();
+    const workspace = await this.activeWorkspace(db);
+    if (!workspace) throw new Error('No workspace is open.');
+    const archived = archivedWorkspaceWriteError(workspace);
+    if (archived) throw new Error(archived);
     await db.withExclusiveTransactionAsync(async (txn) => {
-      // Purge demo records incl. sample accounts (F3). A sample account
-      // still referenced by a remaining user record is kept, never orphaned.
-      await txn.runAsync('DELETE FROM category_budgets WHERE is_sample = 1');
-      await txn.runAsync('DELETE FROM recurring_templates WHERE is_sample = 1');
-      await txn.runAsync('DELETE FROM goal_contributions WHERE is_sample = 1');
-      await txn.runAsync('DELETE FROM savings_goals WHERE is_sample = 1');
-      await txn.runAsync('DELETE FROM wealth_items WHERE is_sample = 1');
-      await txn.runAsync('DELETE FROM net_worth_snapshots WHERE is_sample = 1');
-      await txn.runAsync('DELETE FROM attachments WHERE is_sample = 1');
-      await txn.runAsync('DELETE FROM transactions WHERE is_sample = 1');
-      await txn.runAsync('DELETE FROM recurring_renewals WHERE is_sample = 1');
+      // Purge demo records from the ACTIVE workspace only (#35), incl.
+      // sample accounts (F3). A sample account still referenced by a
+      // remaining user record is kept, never orphaned.
+      for (const table of [
+        'category_budgets', 'recurring_templates', 'goal_contributions',
+        'savings_goals', 'wealth_items', 'net_worth_snapshots',
+        'attachments', 'transactions', 'recurring_renewals',
+      ]) {
+        await txn.runAsync(
+          `DELETE FROM ${table} WHERE is_sample = 1 AND household_id = ?`,
+          [workspace.id]
+        );
+      }
       await txn.runAsync(
-        `DELETE FROM accounts WHERE is_sample = 1
+        `DELETE FROM accounts WHERE is_sample = 1 AND household_id = ?
          AND id NOT IN (SELECT account_id FROM transactions)
          AND id NOT IN (SELECT account_id FROM recurring_renewals WHERE account_id IS NOT NULL)
-         AND id NOT IN (SELECT account_id FROM recurring_templates)`
+         AND id NOT IN (SELECT account_id FROM recurring_templates)`,
+        [workspace.id]
       );
     });
   }
 
-  async importBackup(payload: BackupPayload): Promise<{ mergedCount: number }> {
+  async importBackup(
+    payload: BackupPayload,
+    targetWorkspaceId?: string
+  ): Promise<{ mergedCount: number }> {
     const db = await this.getDb();
     payload = { ...payload, tables: migrateLegacySnapshot(payload.tables).snapshot };
     const current = await this.getSnapshot();
+    const target =
+      targetWorkspaceId ?? (await this.activeWorkspace(db))?.id ?? DEFAULT_HOUSEHOLD_ID;
+    const prepared = prepareBackupImportTables({
+      payload,
+      local: current,
+      targetWorkspaceId: target,
+    });
+    payload = { ...payload, tables: prepared.tables };
+    if (payload.scope !== 'all') {
+      const archived = archivedWorkspaceWriteError(await this.workspaceById(db, target));
+      if (archived) {
+        throw new Error(`${archived} Import into an active workspace instead.`);
+      }
+    }
     let mergedCount = 0;
 
     const pickWinner = <T extends { id: string; updated_at: string; is_deleted: 0 | 1; household_id: string; created_by: MemberId; visibility: 'shared' | 'private' }>(
@@ -1534,18 +2024,20 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
       ...members,
     ];
     const invariant = ownerInvariantError(mergedMembers);
-    if (invariant) throw new Error(`Backup import would break the household: ${invariant}`);
+    if (invariant) throw new Error(`Backup import would break a workspace: ${invariant}`);
 
     await db.withExclusiveTransactionAsync(async (txn) => {
       for (const h of households) {
         await txn.runAsync(
           `INSERT OR REPLACE INTO households (
             id, household_id, created_by, updated_at, is_deleted, visibility,
-            name, currency_code, currency_symbol
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            name, currency_code, currency_symbol, workspace_type, icon, status, archived_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             h.id, h.household_id, h.created_by, h.updated_at, h.is_deleted, h.visibility,
             h.name, h.currency_code, h.currency_symbol,
+            h.workspace_type ?? 'household', h.icon ?? 'home-outline',
+            h.status ?? 'active', h.archived_at ?? null,
           ]
         );
         mergedCount += 1;
@@ -1555,11 +2047,11 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
         await txn.runAsync(
           `INSERT OR REPLACE INTO household_members (
             id, household_id, created_by, updated_at, is_deleted, visibility,
-            display_name, member_label, is_placeholder, role, status, color, joined_at, auth_user_id
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            display_name, member_label, person_id, is_placeholder, role, status, color, joined_at, auth_user_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             m.id, m.household_id, m.created_by, m.updated_at, m.is_deleted, m.visibility,
-            m.display_name, m.member_label ?? '', m.is_placeholder ?? (m.role === 'owner' ? 0 : 1), m.role, m.status, m.color, m.joined_at, m.auth_user_id,
+            m.display_name, m.member_label ?? '', m.person_id ?? m.id, m.is_placeholder ?? (m.role === 'owner' ? 0 : 1), m.role, m.status, m.color, m.joined_at, m.auth_user_id,
           ]
         );
         mergedCount += 1;
