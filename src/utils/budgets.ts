@@ -15,7 +15,7 @@ import {
   monthlyReserveForRenewal,
   todayIsoDate,
 } from './finance';
-import { authorWriteError } from './members';
+import { actorCapabilityError, scopedRecordWriteError } from './capabilities';
 import { categoryAmounts } from './ledger';
 
 /**
@@ -267,7 +267,11 @@ export function budgetWriteError(
     editingId?: string;
   }
 ): string | null {
-  const authorError = authorWriteError(members, input.actorId);
+  // #36: capability matrix + personal-budget scope (same rule as goals:
+  // own personal budget, or owner/admin setting up a placeholder's).
+  const authorError =
+    actorCapabilityError(members, input.actorId, 'manage_budgets_goals') ??
+    scopedRecordWriteError(members, input.actorId, input.member_id, 'budgets');
   if (authorError) return authorError;
   if (!Number.isFinite(input.monthly_amount) || input.monthly_amount <= 0) {
     return 'Enter a monthly amount above zero.';

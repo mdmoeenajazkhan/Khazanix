@@ -18,8 +18,8 @@ import {
   normalizeSnapshotWorkspaces,
 } from './workspaces';
 
-/** v8 = #35 workspaces. v1–v7 backups still import into one workspace. */
-export const BACKUP_SCHEMA_VERSION = 8;
+/** v9 = #36 capabilities/audit/approver. v1–v8 backups still import (empty audit log, no approver). */
+export const BACKUP_SCHEMA_VERSION = 9;
 
 export function nowIsoUtc(): string {
   return new Date().toISOString();
@@ -210,6 +210,8 @@ const REQUIRED_TABLE_KEYS: (keyof DatabaseSnapshot)[] = [
 const OPTIONAL_TABLE_KEYS: (keyof DatabaseSnapshot)[] = [
   'category_budgets', 'recurring_templates',
   'savings_goals', 'goal_contributions', 'wealth_items', 'net_worth_snapshots',
+  // Added in backup v9 (#36); older backups import with an empty log.
+  'audit_log',
 ];
 
 function isRecordWithSyncMeta(item: unknown): item is SyncMetadata {
@@ -229,8 +231,9 @@ function isRecordWithSyncMeta(item: unknown): item is SyncMetadata {
 /**
  * Strictly validates a parsed JSON backup before importing. Accepts
  * schema v1 (legacy me/spouse, migrated on the way in), v2 (M1), v3 (#19),
- * v4 (#18 budgets), v5 (#20), v6 (#22), v7 (#34 member profiles) and
- * v8 (#35 workspaces; v1–v7 import into one chosen workspace).
+ * v4 (#18 budgets), v5 (#20), v6 (#22), v7 (#34 member profiles),
+ * v8 (#35 workspaces; v1–v7 import into one chosen workspace) and
+ * v9 (#36 audit log + approver pointer; v1–v8 get empty/null defaults).
  */
 export function validateBackupPayload(input: unknown): BackupPayload {
   if (!input || typeof input !== 'object') {

@@ -11,7 +11,8 @@ import {
   type WorkspaceStatus,
   type WorkspaceType,
 } from '../types/domain';
-import { activeMembers, canManageMembers } from './members';
+import { activeMembers } from './members';
+import { CAPABILITY_REASONS, hasCapability } from './capabilities';
 
 /**
  * Multiple workspaces (#35, ADR-003): Home, Parents, Flat, a small
@@ -93,6 +94,7 @@ const SNAPSHOT_TABLES = [
   'goal_contributions',
   'wealth_items',
   'net_worth_snapshots',
+  'audit_log',
 ] as const;
 
 /**
@@ -145,8 +147,10 @@ export function normalizeSnapshotWorkspaces(input: DatabaseSnapshot): {
     changed = true;
     return { ...m, person_id: m.id };
   });
+  const audit_log = Array.isArray(input.audit_log) ? input.audit_log : [];
+  if (audit_log !== input.audit_log) changed = true;
   return {
-    snapshot: { ...input, households, household_members },
+    snapshot: { ...input, households, household_members, audit_log },
     changed,
   };
 }
@@ -212,9 +216,12 @@ export function scopeSnapshotToWorkspace(
   return scoped as unknown as DatabaseSnapshot;
 }
 
-/** Owner/admin of a workspace may create/rename/archive/restore (#35). */
+/**
+ * Owner/admin of a workspace may create/rename/archive/restore (#35).
+ * Delegates to the #36 capability matrix (manage_workspace).
+ */
 export function canManageWorkspace(role: MemberRole | undefined): boolean {
-  return canManageMembers(role);
+  return hasCapability(role, 'manage_workspace');
 }
 
 export const WORKSPACE_NAME_MAX_LENGTH = 60;
@@ -226,7 +233,7 @@ export function createWorkspaceError(input: {
   actorWorkspaceArchived: boolean;
 }): string | null {
   if (!canManageWorkspace(input.actorRole)) {
-    return 'Only the owner or an admin can add a workspace.';
+    return CAPABILITY_REASONS.manage_workspace;
   }
   if (input.actorWorkspaceArchived) {
     return 'This workspace is archived (read-only). Switch to an active workspace first.';
@@ -245,7 +252,7 @@ export function renameWorkspaceError(input: {
   archived: boolean;
 }): string | null {
   if (!canManageWorkspace(input.actorRole)) {
-    return 'Only the owner or an admin of this workspace can rename it.';
+    return CAPABILITY_REASONS.manage_workspace;
   }
   if (input.archived) {
     return 'This workspace is archived (read-only). Restore it to make changes.';
@@ -266,8 +273,8 @@ export function archiveWorkspaceError(input: {
   workspaceId: string;
   actorRole: MemberRole | undefined;
 }): string | null {
-  if (!canManageWorkspace(input.actorRole)) {
-    return 'Only the owner or an admin of this workspace can archive it.';
+  if (!hasCapability(input.actorRole, 'archive_workspace')) {
+    return CAPABILITY_REASONS.archive_workspace;
   }
   const target = visibleWorkspaces(input.households).find((h) => h.id === input.workspaceId);
   if (!target) return 'Workspace not found.';
@@ -283,8 +290,8 @@ export function restoreWorkspaceError(input: {
   workspaceId: string;
   actorRole: MemberRole | undefined;
 }): string | null {
-  if (!canManageWorkspace(input.actorRole)) {
-    return 'Only the owner or an admin of this workspace can restore it.';
+  if (!hasCapability(input.actorRole, 'archive_workspace')) {
+    return CAPABILITY_REASONS.archive_workspace;
   }
   const target = visibleWorkspaces(input.households).find((h) => h.id === input.workspaceId);
   if (!target) return 'Workspace not found.';
@@ -392,6 +399,9 @@ const REFERENCE_FIELDS = [
   'goal_id',
   'transaction_id',
   'linked_entity_id',
+  // #36: approver pointer + audit target follow the member id remap.
+  'submits_to_member_id',
+  'target_id',
 ] as const;
 
 /**

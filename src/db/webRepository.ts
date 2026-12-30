@@ -3,6 +3,8 @@ import {
   DEFAULT_OWNER_MEMBER_ID,
   type Account,
   type Attachment,
+  type AuditAction,
+  type AuditTargetType,
   type BackupPayload,
   type CategoryBudget,
   type DatabaseSnapshot,
@@ -48,6 +50,13 @@ import {
 } from '../utils/onboarding';
 import { nextTemplateDue, normalizeTags, splitError } from '../utils/ledger';
 import { goalWriteError, scopedWriteError, wealthWriteError } from '../utils/goals';
+import {
+  actorCapabilityError,
+  rowWriteError,
+  scopedRecordWriteError,
+  type CapabilityAction,
+} from '../utils/capabilities';
+import { buildAuditEntry, mergeAuditLog } from '../utils/audit';
 import { normalizeThemePreference } from '../utils/themePreference';
 import {
   archiveWorkspaceError,
@@ -156,6 +165,7 @@ export class WebKhazanixRepository implements KhazanixRepository {
         if (!Array.isArray(this.snapshot.goal_contributions)) this.snapshot.goal_contributions = [];
         if (!Array.isArray(this.snapshot.wealth_items)) this.snapshot.wealth_items = [];
         if (!Array.isArray(this.snapshot.net_worth_snapshots)) this.snapshot.net_worth_snapshots = [];
+        if (!Array.isArray(this.snapshot.audit_log)) this.snapshot.audit_log = [];
         let migrationDirty = migrated.changed || wsNormalized.changed;
         // Catalog additions reach existing installs, idempotently (UI-3).
         const merged = mergeBaseCategories(this.snapshot.categories);
@@ -187,9 +197,56 @@ export class WebKhazanixRepository implements KhazanixRepository {
       goal_contributions: [],
       wealth_items: [],
       net_worth_snapshots: [],
+      audit_log: [],
     };
     this.persist();
     return this.snapshot;
+  }
+
+  /** Append one audit row (#36). No update/delete path exists by design. */
+  private appendAudit(input: {
+    workspaceId: string;
+    actorId: MemberId;
+    action: AuditAction;
+    targetType: AuditTargetType;
+    targetId?: string | null;
+    detail?: string | null;
+  }): void {
+    const snap = this.ensureSnapshot();
+    if (!Array.isArray(snap.audit_log)) snap.audit_log = [];
+    snap.audit_log.push(
+      buildAuditEntry({ id: generateId(), at: nowIsoUtc(), ...input })
+    );
+  }
+
+  /** Capability guard (#36) for the actor in a workspace. */
+  private assertCapability(
+    actorId: MemberId,
+    action: CapabilityAction,
+    workspaceId?: string
+  ): void {
+    const error = actorCapabilityError(
+      this.ensureSnapshot().household_members,
+      actorId,
+      action,
+      workspaceId
+    );
+    if (error) throw new Error(error);
+  }
+
+  /** Row edit/delete guard (#36): private = creator only, any role. */
+  private assertRowCapability(
+    actorId: MemberId,
+    row: { created_by: MemberId; household_id: string; visibility: 'shared' | 'private' },
+    verb: 'edit' | 'delete'
+  ): void {
+    const error = rowWriteError(
+      this.ensureSnapshot().household_members,
+      actorId,
+      row,
+      verb
+    );
+    if (error) throw new Error(error);
   }
 
   private persist(): void {
@@ -240,6 +297,7 @@ export class WebKhazanixRepository implements KhazanixRepository {
       goal_contributions: [...(snap.goal_contributions ?? [])],
       wealth_items: [...(snap.wealth_items ?? [])],
       net_worth_snapshots: [...(snap.net_worth_snapshots ?? [])],
+      audit_log: [...(snap.audit_log ?? [])],
     };
   }
 
@@ -288,24 +346,22 @@ export class WebKhazanixRepository implements KhazanixRepository {
     name?: string;
     currency_code?: string;
     currency_symbol?: string;
-    actorId?: MemberId;
+    actorId: MemberId;
   }): Promise<void> {
     const snap = this.ensureSnapshot();
     const target = this.activeWorkspace();
     if (!target) return;
     const row = snap.households.find((h) => h.id === target.id);
     if (!row) return;
-    if (patch.actorId) {
-      const actor = snap.household_members.find(
-        (m) => m.id === patch.actorId && m.household_id === target.id && m.is_deleted === 0
-      );
-      const error =
-        archivedWorkspaceWriteError(target) ??
-        (canManageWorkspace(actor?.role)
-          ? null
-          : 'Only the owner or an admin of this workspace can change it.');
-      if (error) throw new Error(error);
-    }
+    const actor = snap.household_members.find(
+      (m) => m.id === patch.actorId && m.household_id === target.id && m.is_deleted === 0
+    );
+    const error =
+      archivedWorkspaceWriteError(target) ??
+      (canManageWorkspace(actor?.role)
+        ? null
+        : 'Only the owner or an admin of this workspace can change it.');
+    if (error) throw new Error(error);
     if (patch.name?.trim()) row.name = patch.name.trim();
     if (patch.currency_code) row.currency_code = patch.currency_code;
     if (patch.currency_symbol) row.currency_symbol = patch.currency_symbol;
@@ -367,9 +423,14 @@ export class WebKhazanixRepository implements KhazanixRepository {
       color: actor.color,
       joined_at: ts,
       auth_user_id: actor.auth_user_id,
+      submits_to_member_id: null,
     };
     snap.households.push(workspace);
     snap.household_members.push(owner);
+    this.appendAudit({
+      workspaceId, actorId: ownerId, action: 'workspace_created',
+      targetType: 'workspace', targetId: workspaceId,
+    });
     snap.categories.push(
       ...buildWorkspaceCategories(input.type, workspaceId, ownerId, ts)
     );
@@ -419,6 +480,10 @@ export class WebKhazanixRepository implements KhazanixRepository {
     row.status = 'archived';
     row.archived_at = nowIsoUtc();
     row.updated_at = row.archived_at;
+    this.appendAudit({
+      workspaceId: input.id, actorId: input.actorId,
+      action: 'workspace_archived', targetType: 'workspace', targetId: input.id,
+    });
     this.persist();
     // Never leave the app sitting in a read-only workspace after archiving it.
     if (this.readPrefsSync().active_workspace_id === input.id) {
@@ -442,6 +507,10 @@ export class WebKhazanixRepository implements KhazanixRepository {
     row.status = 'active';
     row.archived_at = null;
     row.updated_at = nowIsoUtc();
+    this.appendAudit({
+      workspaceId: input.id, actorId: input.actorId,
+      action: 'workspace_restored', targetType: 'workspace', targetId: input.id,
+    });
     this.persist();
   }
 
@@ -462,17 +531,19 @@ export class WebKhazanixRepository implements KhazanixRepository {
     actorId: MemberId;
     member_label?: string;
     is_placeholder?: 0 | 1;
+    submits_to_member_id?: MemberId | null;
   }): Promise<HouseholdMember> {
     const snap = this.ensureSnapshot();
     const actor = snap.household_members.find((m) => m.id === input.actorId);
     const archived = actor ? archivedWorkspaceWriteError(this.workspaceById(actor.household_id)) : null;
     if (archived) throw new Error(archived);
+    const memberId = generateId();
     const error = addMemberError(
-      snap.household_members, input.actorId, input.name, input.role, input.member_label ?? ''
+      snap.household_members, input.actorId, input.name, input.role,
+      input.member_label ?? '', input.submits_to_member_id ?? null, memberId
     );
     if (error || !actor) throw new Error(error ?? 'Member not found.');
     const ts = nowIsoUtc();
-    const memberId = generateId();
     const member: HouseholdMember = {
       ...createSyncMetadata({
         id: memberId,
@@ -489,8 +560,14 @@ export class WebKhazanixRepository implements KhazanixRepository {
       color: nextMemberColor(snap.household_members.filter((m) => m.household_id === actor.household_id)),
       joined_at: ts,
       auth_user_id: null,
+      submits_to_member_id: input.submits_to_member_id ?? null,
     };
     snap.household_members.push(member);
+    this.appendAudit({
+      workspaceId: actor.household_id, actorId: input.actorId,
+      action: 'member_added', targetType: 'member', targetId: member.id,
+      detail: member.role,
+    });
     this.persist();
     return member;
   }
@@ -502,6 +579,7 @@ export class WebKhazanixRepository implements KhazanixRepository {
     role?: MemberRole;
     member_label?: string;
     is_placeholder?: 0 | 1;
+    submits_to_member_id?: MemberId | null;
   }): Promise<HouseholdMember> {
     const snap = this.ensureSnapshot();
     const actorRow = snap.household_members.find((m) => m.id === input.actorId);
@@ -513,15 +591,34 @@ export class WebKhazanixRepository implements KhazanixRepository {
     if (error) throw new Error(error);
     const member = snap.household_members.find((m) => m.id === input.id);
     if (!member) throw new Error('Member not found.');
+    const previousRole = member.role;
+    const previousApprover = member.submits_to_member_id ?? null;
     if (input.display_name !== undefined) member.display_name = input.display_name.trim();
     if (input.role !== undefined) member.role = input.role;
     if (input.member_label !== undefined) member.member_label = input.member_label.trim();
     if (input.is_placeholder !== undefined) {
       member.is_placeholder = member.role === 'owner' ? 0 : input.is_placeholder;
     }
+    if (input.submits_to_member_id !== undefined) {
+      member.submits_to_member_id = input.submits_to_member_id;
+    }
     member.updated_at = nowIsoUtc();
     const invariant = ownerInvariantError(snap.household_members, member.household_id);
     if (invariant) throw new Error(invariant);
+    if (member.role !== previousRole) {
+      this.appendAudit({
+        workspaceId: member.household_id, actorId: input.actorId,
+        action: 'member_role_changed', targetType: 'member', targetId: member.id,
+        detail: `${previousRole} to ${member.role}`,
+      });
+    }
+    if ((member.submits_to_member_id ?? null) !== previousApprover) {
+      this.appendAudit({
+        workspaceId: member.household_id, actorId: input.actorId,
+        action: 'member_approver_changed', targetType: 'member',
+        targetId: member.id, detail: member.submits_to_member_id,
+      });
+    }
     this.persist();
     return member;
   }
@@ -541,6 +638,17 @@ export class WebKhazanixRepository implements KhazanixRepository {
     member.is_deleted = 1;
     member.status = 'removed';
     member.updated_at = nowIsoUtc();
+    // Nobody can submit to a removed member (#36 pointer integrity).
+    for (const other of snap.household_members) {
+      if (other.submits_to_member_id === member.id) {
+        other.submits_to_member_id = null;
+        other.updated_at = member.updated_at;
+      }
+    }
+    this.appendAudit({
+      workspaceId: member.household_id, actorId: input.actorId,
+      action: 'member_removed', targetType: 'member', targetId: member.id,
+    });
     this.persist();
     const prefs = await this.getPreferences();
     if (prefs.active_member_id === input.id) {
@@ -553,10 +661,15 @@ export class WebKhazanixRepository implements KhazanixRepository {
     }
   }
 
-  async updateMemberName(memberId: MemberId, displayName: string): Promise<void> {
+  async updateMemberName(memberId: MemberId, displayName: string, actorId: MemberId): Promise<void> {
     const snap = this.ensureSnapshot();
     const member = snap.household_members.find((m) => m.id === memberId);
     if (!member || !displayName.trim()) return;
+    // Self-rename (onboarding) or owner/admin managing members (#36).
+    if (actorId !== memberId) {
+      const error = actorCapabilityError(snap.household_members, actorId, 'manage_members', member.household_id);
+      if (error) throw new Error(error);
+    }
     if (archivedWorkspaceWriteError(this.workspaceById(member.household_id))) return;
     member.display_name = displayName.trim();
     member.updated_at = nowIsoUtc();
@@ -569,12 +682,19 @@ export class WebKhazanixRepository implements KhazanixRepository {
    * active workspace must not be archived. Returns the workspace id new
    * rows belong to.
    */
-  private assertCanAuthor(authorId: MemberId): string {
+  private assertCanAuthor(
+    authorId: MemberId,
+    actorId?: MemberId,
+    action: CapabilityAction = 'add_entry'
+  ): string {
     const snap = this.ensureSnapshot();
     const workspace = this.activeWorkspace();
     if (!workspace) throw new Error('No workspace is open.');
     const archived = archivedWorkspaceWriteError(workspace);
     if (archived) throw new Error(archived);
+    // #36: the member holding the device must hold the capability, even
+    // when the entry is attributed to someone else (placeholder/spouse).
+    this.assertCapability(actorId ?? authorId, action, workspace.id);
     const author = snap.household_members.find((m) => m.id === authorId);
     if (author && author.household_id !== workspace.id) {
       throw new Error('That member is not in this workspace. Switch workspace first.');
@@ -617,7 +737,7 @@ export class WebKhazanixRepository implements KhazanixRepository {
   }
 
   async createAccount(input: CreateAccountInput): Promise<Account> {
-    const workspaceId = this.assertCanAuthor(input.created_by);
+    const workspaceId = this.assertCanAuthor(input.created_by, input.actorId);
     const snap = this.ensureSnapshot();
     const record: Account = {
       ...createSyncMetadata({
@@ -639,7 +759,7 @@ export class WebKhazanixRepository implements KhazanixRepository {
   }
 
   async createTransaction(input: CreateTransactionInput): Promise<Transaction> {
-    const workspaceId = this.assertCanAuthor(input.created_by);
+    const workspaceId = this.assertCanAuthor(input.created_by, input.actorId);
     const sErr = splitError(Math.abs(input.amount), input.split_lines ?? []);
     if (sErr) throw new Error(sErr);
     this.assertRefsInWorkspace(workspaceId, [
@@ -682,6 +802,7 @@ export class WebKhazanixRepository implements KhazanixRepository {
     const index = snap.transactions.findIndex((t) => t.id === input.id);
     if (index < 0) throw new Error('Entry not found.');
     const existing = this.assertRowWritable(snap.transactions[index]);
+    this.assertRowCapability(input.actorId, existing, 'edit');
     this.assertRefsInWorkspace(existing.household_id, [
       { table: 'accounts', id: input.account_id, label: 'account' },
       { table: 'categories', id: input.category_id, label: 'category' },
@@ -710,27 +831,29 @@ export class WebKhazanixRepository implements KhazanixRepository {
     return updated;
   }
 
-  async softDeleteTransaction(id: string): Promise<void> {
+  async softDeleteTransaction(id: string, actorId: MemberId): Promise<void> {
     const snap = this.ensureSnapshot();
     const target = snap.transactions.find((t) => t.id === id);
     if (!target) return;
     this.assertRowWritable(target);
+    this.assertRowCapability(actorId, target, 'delete');
     target.is_deleted = 1;
     target.updated_at = nowIsoUtc();
     this.persist();
   }
 
-  async restoreTransaction(id: string): Promise<void> {
+  async restoreTransaction(id: string, actorId: MemberId): Promise<void> {
     const snap = this.ensureSnapshot();
     const index = snap.transactions.findIndex((t) => t.id === id);
     if (index < 0) return;
     this.assertRowWritable(snap.transactions[index]);
+    this.assertRowCapability(actorId, snap.transactions[index], 'edit');
     snap.transactions[index] = applyTransactionRestore(snap.transactions[index], nowIsoUtc());
     this.persist();
   }
 
   async createRenewal(input: CreateRenewalInput): Promise<RecurringRenewal> {
-    const workspaceId = this.assertCanAuthor(input.created_by);
+    const workspaceId = this.assertCanAuthor(input.created_by, input.actorId);
     this.assertRefsInWorkspace(workspaceId, [
       { table: 'categories', id: input.category_id, label: 'category' },
       { table: 'accounts', id: input.account_id, label: 'account' },
@@ -763,11 +886,13 @@ export class WebKhazanixRepository implements KhazanixRepository {
   }
 
   async markRenewalPaid(options: MarkRenewalPaidOptions): Promise<void> {
-    if (options.createTransaction) this.assertCanAuthor(options.createdBy);
+    const actorId = options.actorId ?? options.createdBy;
+    if (options.createTransaction) this.assertCanAuthor(options.createdBy, actorId);
     const snap = this.ensureSnapshot();
     const renewal = snap.recurring_renewals.find((r) => r.id === options.renewalId);
     if (!renewal) throw new Error('Renewal not found.');
     this.assertRowWritable(renewal);
+    this.assertRowCapability(actorId, renewal, 'edit');
     this.assertRefsInWorkspace(renewal.household_id, [
       { table: 'accounts', id: options.accountId, label: 'account' },
     ]);
@@ -804,11 +929,12 @@ export class WebKhazanixRepository implements KhazanixRepository {
     this.persist();
   }
 
-  async softDeleteRenewal(id: string): Promise<void> {
+  async softDeleteRenewal(id: string, actorId: MemberId): Promise<void> {
     const snap = this.ensureSnapshot();
     const target = snap.recurring_renewals.find((r) => r.id === id);
     if (!target) return;
     this.assertRowWritable(target);
+    this.assertRowCapability(actorId, target, 'delete');
     target.is_deleted = 1;
     target.updated_at = nowIsoUtc();
     this.persist();
@@ -819,6 +945,7 @@ export class WebKhazanixRepository implements KhazanixRepository {
     const index = snap.recurring_renewals.findIndex((r) => r.id === input.id);
     if (index < 0) throw new Error('Renewal not found.');
     const existing = this.assertRowWritable(snap.recurring_renewals[index]);
+    this.assertRowCapability(input.actorId, existing, 'edit');
     this.assertRefsInWorkspace(existing.household_id, [
       { table: 'categories', id: input.category_id, label: 'category' },
       { table: 'accounts', id: input.account_id, label: 'account' },
@@ -846,17 +973,18 @@ export class WebKhazanixRepository implements KhazanixRepository {
     return updated;
   }
 
-  async restoreRenewal(id: string): Promise<void> {
+  async restoreRenewal(id: string, actorId: MemberId): Promise<void> {
     const snap = this.ensureSnapshot();
     const index = snap.recurring_renewals.findIndex((r) => r.id === id);
     if (index < 0) return;
     this.assertRowWritable(snap.recurring_renewals[index]);
+    this.assertRowCapability(actorId, snap.recurring_renewals[index], 'edit');
     snap.recurring_renewals[index] = applyRenewalRestore(snap.recurring_renewals[index], nowIsoUtc());
     this.persist();
   }
 
   async createAttachment(input: CreateAttachmentInput): Promise<Attachment> {
-    const workspaceId = this.assertCanAuthor(input.created_by);
+    const workspaceId = this.assertCanAuthor(input.created_by, input.actorId);
     this.assertRefsInWorkspace(workspaceId, [
       {
         table: input.linked_entity_type === 'renewal' ? 'recurring_renewals' : 'transactions',
@@ -890,11 +1018,12 @@ export class WebKhazanixRepository implements KhazanixRepository {
     return record;
   }
 
-  async softDeleteAttachment(id: string): Promise<void> {
+  async softDeleteAttachment(id: string, actorId: MemberId): Promise<void> {
     const snap = this.ensureSnapshot();
     const target = snap.attachments.find((a) => a.id === id);
     if (!target) return;
     this.assertRowWritable(target);
+    this.assertRowCapability(actorId, target, 'delete');
     target.is_deleted = 1;
     target.updated_at = nowIsoUtc();
     this.persist();
@@ -905,6 +1034,7 @@ export class WebKhazanixRepository implements KhazanixRepository {
     const index = snap.attachments.findIndex((a) => a.id === input.id);
     if (index < 0) throw new Error('Vault item not found.');
     const existing = this.assertRowWritable(snap.attachments[index]);
+    this.assertRowCapability(input.actorId, existing, 'edit');
     this.assertRefsInWorkspace(existing.household_id, [
       {
         table: input.linked_entity_type === 'renewal' ? 'recurring_renewals' : 'transactions',
@@ -935,25 +1065,26 @@ export class WebKhazanixRepository implements KhazanixRepository {
     return updated;
   }
 
-  async restoreAttachment(id: string): Promise<void> {
+  async restoreAttachment(id: string, actorId: MemberId): Promise<void> {
     const snap = this.ensureSnapshot();
     const index = snap.attachments.findIndex((a) => a.id === id);
     if (index < 0) return;
     this.assertRowWritable(snap.attachments[index]);
+    this.assertRowCapability(actorId, snap.attachments[index], 'edit');
     snap.attachments[index] = applyAttachmentRestore(snap.attachments[index], nowIsoUtc());
     this.persist();
   }
 
 
   async createBudget(input: CreateBudgetInput): Promise<CategoryBudget> {
-    const workspaceId = this.assertCanAuthor(input.created_by);
+    const workspaceId = this.assertCanAuthor(input.created_by, input.actorId, 'manage_budgets_goals');
     const snap = this.ensureSnapshot();
     const error = budgetWriteError(
       snap.household_members.filter((m) => m.household_id === workspaceId),
       snap.category_budgets.filter((b) => b.household_id === workspaceId),
       snap.categories.filter((c) => c.household_id === workspaceId),
       {
-      actorId: input.created_by,
+      actorId: input.actorId ?? input.created_by,
       category_id: input.category_id,
       member_id: input.member_id,
         monthly_amount: input.monthly_amount,
@@ -983,7 +1114,9 @@ export class WebKhazanixRepository implements KhazanixRepository {
     const index = snap.category_budgets.findIndex((b) => b.id === input.id);
     if (index < 0) throw new Error('Budget not found.');
     const existing = this.assertRowWritable(snap.category_budgets[index]);
-    this.assertCanAuthor(input.actorId);
+    this.assertCanAuthor(input.actorId, input.actorId, 'manage_budgets_goals');
+    const existingScoped = scopedRecordWriteError(snap.household_members, input.actorId, existing.member_id, 'budgets');
+    if (existingScoped) throw new Error(existingScoped);
     const error = budgetWriteError(snap.household_members, snap.category_budgets, snap.categories, {
       actorId: input.actorId,
       category_id: input.category_id,
@@ -1008,28 +1141,32 @@ export class WebKhazanixRepository implements KhazanixRepository {
   }
 
   async softDeleteBudget(id: string, actorId: MemberId): Promise<void> {
-    this.assertCanAuthor(actorId);
+    this.assertCanAuthor(actorId, actorId, 'manage_budgets_goals');
     const snap = this.ensureSnapshot();
     const target = snap.category_budgets.find((b) => b.id === id);
     if (!target) return;
     this.assertRowWritable(target);
+    const scoped = scopedRecordWriteError(snap.household_members, actorId, target.member_id, 'budgets');
+    if (scoped) throw new Error(scoped);
     target.is_deleted = 1;
     target.updated_at = nowIsoUtc();
     this.persist();
   }
 
   async restoreBudget(id: string, actorId: MemberId): Promise<void> {
-    this.assertCanAuthor(actorId);
+    this.assertCanAuthor(actorId, actorId, 'manage_budgets_goals');
     const snap = this.ensureSnapshot();
     const index = snap.category_budgets.findIndex((b) => b.id === id);
     if (index < 0) return;
     this.assertRowWritable(snap.category_budgets[index]);
+    const scoped = scopedRecordWriteError(snap.household_members, actorId, snap.category_budgets[index].member_id, 'budgets');
+    if (scoped) throw new Error(scoped);
     snap.category_budgets[index] = applyBudgetRestore(snap.category_budgets[index], nowIsoUtc());
     this.persist();
   }
 
   async createTemplate(input: TemplateInput): Promise<RecurringTemplate> {
-    const workspaceId = this.assertCanAuthor(input.created_by);
+    const workspaceId = this.assertCanAuthor(input.created_by, input.actorId);
     this.assertRefsInWorkspace(workspaceId, [
       { table: 'accounts', id: input.account_id, label: 'account' },
       { table: 'categories', id: input.category_id, label: 'category' },
@@ -1045,11 +1182,12 @@ export class WebKhazanixRepository implements KhazanixRepository {
     snap.recurring_templates.push(record); this.persist(); return record;
   }
   async updateTemplate(id: string, input: TemplateInput): Promise<RecurringTemplate> {
-    const workspaceId = this.assertCanAuthor(input.created_by);
+    const workspaceId = this.assertCanAuthor(input.created_by, input.actorId);
     const snap = this.ensureSnapshot();
     const i = snap.recurring_templates.findIndex((x) => x.id === id);
     if (i < 0) throw new Error('Template not found.');
     this.assertRowWritable(snap.recurring_templates[i]);
+    this.assertRowCapability(input.actorId ?? input.created_by, snap.recurring_templates[i], 'edit');
     this.assertRefsInWorkspace(workspaceId, [
       { table: 'accounts', id: input.account_id, label: 'account' },
       { table: 'categories', id: input.category_id, label: 'category' },
@@ -1064,12 +1202,12 @@ export class WebKhazanixRepository implements KhazanixRepository {
   async softDeleteTemplate(id: string, actorId: MemberId): Promise<void> {
     this.assertCanAuthor(actorId);
     const t = this.ensureSnapshot().recurring_templates.find((x) => x.id === id);
-    if (t) { this.assertRowWritable(t); t.is_deleted = 1; t.updated_at = nowIsoUtc(); this.persist(); }
+    if (t) { this.assertRowWritable(t); this.assertRowCapability(actorId, t, 'delete'); t.is_deleted = 1; t.updated_at = nowIsoUtc(); this.persist(); }
   }
   async restoreTemplate(id: string, actorId: MemberId): Promise<void> {
     this.assertCanAuthor(actorId);
     const t = this.ensureSnapshot().recurring_templates.find((x) => x.id === id);
-    if (t) { this.assertRowWritable(t); t.is_deleted = 0; t.updated_at = nowIsoUtc(); this.persist(); }
+    if (t) { this.assertRowWritable(t); this.assertRowCapability(actorId, t, 'edit'); t.is_deleted = 0; t.updated_at = nowIsoUtc(); this.persist(); }
   }
   async confirmTemplate(id: string, actorId: MemberId, todayIso: string): Promise<Transaction> {
     this.assertCanAuthor(actorId);
@@ -1077,10 +1215,11 @@ export class WebKhazanixRepository implements KhazanixRepository {
     const t = snap.recurring_templates.find((x) => x.id === id && x.is_deleted === 0);
     if (!t) throw new Error('Template not found.');
     this.assertRowWritable(t);
+    this.assertRowCapability(actorId, t, 'edit');
     const tx = await this.createTransaction({
       account_id: t.account_id, category_id: t.category_id, type: t.type, amount: t.amount,
       occurred_at: t.next_due_date, title: t.title, notes: t.notes, tags: t.tags,
-      created_by: t.created_by, visibility: t.visibility,
+      created_by: t.created_by, actorId, visibility: t.visibility,
     });
     t.last_confirmed_at = todayIso; t.next_due_date = nextTemplateDue(t, todayIso); t.updated_at = nowIsoUtc();
     this.persist(); return tx;
@@ -1090,13 +1229,14 @@ export class WebKhazanixRepository implements KhazanixRepository {
     const t = this.ensureSnapshot().recurring_templates.find((x) => x.id === id && x.is_deleted === 0);
     if (!t) throw new Error('Template not found.');
     this.assertRowWritable(t);
+    this.assertRowCapability(actorId, t, 'edit');
     t.next_due_date = nextTemplateDue(t, todayIso); t.updated_at = nowIsoUtc(); this.persist();
   }
 
   async createGoal(input: GoalInput): Promise<SavingsGoal> {
-    const workspaceId = this.assertCanAuthor(input.created_by);
+    const workspaceId = this.assertCanAuthor(input.created_by, input.actorId, 'manage_budgets_goals');
     const snap = this.ensureSnapshot();
-    const error = goalWriteError(snap.household_members, input.created_by, input);
+    const error = goalWriteError(snap.household_members, input.actorId ?? input.created_by, input);
     if (error) throw new Error(error);
     const record: SavingsGoal = {
       ...createSyncMetadata({ id: generateId(), household_id: workspaceId, created_by: input.created_by,
@@ -1113,10 +1253,10 @@ export class WebKhazanixRepository implements KhazanixRepository {
     const i = snap.savings_goals.findIndex((g) => g.id === input.id);
     if (i < 0) throw new Error('Goal not found.');
     const existing = this.assertRowWritable(snap.savings_goals[i]);
-    this.assertCanAuthor(input.created_by);
+    this.assertCanAuthor(input.created_by, input.actorId, 'manage_budgets_goals');
     // Scope (member_id) never changes after creation: contributions carry
     // the goal's visibility, so moving scope would leak or hide them.
-    const error = goalWriteError(snap.household_members, input.created_by,
+    const error = goalWriteError(snap.household_members, input.actorId ?? input.created_by,
       { ...input, member_id: existing.member_id });
     if (error) throw new Error(error);
     const status = input.status ?? existing.status;
@@ -1128,17 +1268,29 @@ export class WebKhazanixRepository implements KhazanixRepository {
     snap.savings_goals[i] = updated; this.persist(); return updated;
   }
   async softDeleteGoal(id: string, actorId: MemberId): Promise<void> {
-    this.assertCanAuthor(actorId);
-    const g = this.ensureSnapshot().savings_goals.find((x) => x.id === id);
-    if (g) { this.assertRowWritable(g); g.is_deleted = 1; g.updated_at = nowIsoUtc(); this.persist(); }
+    this.assertCanAuthor(actorId, actorId, 'manage_budgets_goals');
+    const snap = this.ensureSnapshot();
+    const g = snap.savings_goals.find((x) => x.id === id);
+    if (g) {
+      this.assertRowWritable(g);
+      const scoped = scopedRecordWriteError(snap.household_members, actorId, g.member_id, 'goals');
+      if (scoped) throw new Error(scoped);
+      g.is_deleted = 1; g.updated_at = nowIsoUtc(); this.persist();
+    }
   }
   async restoreGoal(id: string, actorId: MemberId): Promise<void> {
-    this.assertCanAuthor(actorId);
-    const g = this.ensureSnapshot().savings_goals.find((x) => x.id === id);
-    if (g) { this.assertRowWritable(g); g.is_deleted = 0; g.updated_at = nowIsoUtc(); this.persist(); }
+    this.assertCanAuthor(actorId, actorId, 'manage_budgets_goals');
+    const snap = this.ensureSnapshot();
+    const g = snap.savings_goals.find((x) => x.id === id);
+    if (g) {
+      this.assertRowWritable(g);
+      const scoped = scopedRecordWriteError(snap.household_members, actorId, g.member_id, 'goals');
+      if (scoped) throw new Error(scoped);
+      g.is_deleted = 0; g.updated_at = nowIsoUtc(); this.persist();
+    }
   }
   async addContribution(input: ContributionInput): Promise<GoalContribution> {
-    const workspaceId = this.assertCanAuthor(input.created_by);
+    const workspaceId = this.assertCanAuthor(input.created_by, input.actorId, 'manage_budgets_goals');
     const snap = this.ensureSnapshot();
     const goal = snap.savings_goals.find((g) => g.id === input.goal_id && g.is_deleted === 0);
     if (!goal) throw new Error('Goal not found.');
@@ -1146,7 +1298,7 @@ export class WebKhazanixRepository implements KhazanixRepository {
     this.assertRefsInWorkspace(workspaceId, [
       { table: 'transactions', id: input.transaction_id, label: 'entry' },
     ]);
-    const error = scopedWriteError(snap.household_members, input.created_by, goal.member_id, 'goals');
+    const error = scopedWriteError(snap.household_members, input.actorId ?? input.created_by, goal.member_id, 'goals');
     if (error) throw new Error(error);
     if (!input.amount) throw new Error('Enter an amount above 0.');
     const record: GoalContribution = {
@@ -1157,19 +1309,33 @@ export class WebKhazanixRepository implements KhazanixRepository {
     snap.goal_contributions.push(record); this.persist(); return record;
   }
   async softDeleteContribution(id: string, actorId: MemberId): Promise<void> {
-    this.assertCanAuthor(actorId);
-    const c = this.ensureSnapshot().goal_contributions.find((x) => x.id === id);
-    if (c) { this.assertRowWritable(c); c.is_deleted = 1; c.updated_at = nowIsoUtc(); this.persist(); }
+    this.assertCanAuthor(actorId, actorId, 'manage_budgets_goals');
+    const snap = this.ensureSnapshot();
+    const c = snap.goal_contributions.find((x) => x.id === id);
+    if (c) {
+      this.assertRowWritable(c);
+      const goal = snap.savings_goals.find((g) => g.id === c.goal_id);
+      const scoped = scopedRecordWriteError(snap.household_members, actorId, goal?.member_id ?? null, 'goals');
+      if (scoped) throw new Error(scoped);
+      c.is_deleted = 1; c.updated_at = nowIsoUtc(); this.persist();
+    }
   }
   async restoreContribution(id: string, actorId: MemberId): Promise<void> {
-    this.assertCanAuthor(actorId);
-    const c = this.ensureSnapshot().goal_contributions.find((x) => x.id === id);
-    if (c) { this.assertRowWritable(c); c.is_deleted = 0; c.updated_at = nowIsoUtc(); this.persist(); }
+    this.assertCanAuthor(actorId, actorId, 'manage_budgets_goals');
+    const snap = this.ensureSnapshot();
+    const c = snap.goal_contributions.find((x) => x.id === id);
+    if (c) {
+      this.assertRowWritable(c);
+      const goal = snap.savings_goals.find((g) => g.id === c.goal_id);
+      const scoped = scopedRecordWriteError(snap.household_members, actorId, goal?.member_id ?? null, 'goals');
+      if (scoped) throw new Error(scoped);
+      c.is_deleted = 0; c.updated_at = nowIsoUtc(); this.persist();
+    }
   }
   async createWealthItem(input: WealthInput): Promise<WealthItem> {
-    const workspaceId = this.assertCanAuthor(input.created_by);
+    const workspaceId = this.assertCanAuthor(input.created_by, input.actorId, 'manage_budgets_goals');
     const snap = this.ensureSnapshot();
-    const error = wealthWriteError(snap.household_members, input.created_by, input);
+    const error = wealthWriteError(snap.household_members, input.actorId ?? input.created_by, input);
     if (error) throw new Error(error);
     const record: WealthItem = {
       ...createSyncMetadata({ id: generateId(), household_id: workspaceId, created_by: input.created_by,
@@ -1185,8 +1351,8 @@ export class WebKhazanixRepository implements KhazanixRepository {
     const i = snap.wealth_items.findIndex((x) => x.id === id);
     if (i < 0) throw new Error('Entry not found.');
     const existing = this.assertRowWritable(snap.wealth_items[i]);
-    this.assertCanAuthor(input.created_by);
-    const error = wealthWriteError(snap.household_members, input.created_by,
+    this.assertCanAuthor(input.created_by, input.actorId, 'manage_budgets_goals');
+    const error = wealthWriteError(snap.household_members, input.actorId ?? input.created_by,
       { ...input, member_id: existing.member_id });
     if (error) throw new Error(error);
     const updated: WealthItem = { ...existing,
@@ -1196,19 +1362,31 @@ export class WebKhazanixRepository implements KhazanixRepository {
     snap.wealth_items[i] = updated; this.persist(); return updated;
   }
   async softDeleteWealthItem(id: string, actorId: MemberId): Promise<void> {
-    this.assertCanAuthor(actorId);
-    const w = this.ensureSnapshot().wealth_items.find((x) => x.id === id);
-    if (w) { this.assertRowWritable(w); w.is_deleted = 1; w.updated_at = nowIsoUtc(); this.persist(); }
+    this.assertCanAuthor(actorId, actorId, 'manage_budgets_goals');
+    const snap = this.ensureSnapshot();
+    const w = snap.wealth_items.find((x) => x.id === id);
+    if (w) {
+      this.assertRowWritable(w);
+      const scoped = scopedRecordWriteError(snap.household_members, actorId, w.member_id, 'net-worth entries');
+      if (scoped) throw new Error(scoped);
+      w.is_deleted = 1; w.updated_at = nowIsoUtc(); this.persist();
+    }
   }
   async restoreWealthItem(id: string, actorId: MemberId): Promise<void> {
-    this.assertCanAuthor(actorId);
-    const w = this.ensureSnapshot().wealth_items.find((x) => x.id === id);
-    if (w) { this.assertRowWritable(w); w.is_deleted = 0; w.updated_at = nowIsoUtc(); this.persist(); }
+    this.assertCanAuthor(actorId, actorId, 'manage_budgets_goals');
+    const snap = this.ensureSnapshot();
+    const w = snap.wealth_items.find((x) => x.id === id);
+    if (w) {
+      this.assertRowWritable(w);
+      const scoped = scopedRecordWriteError(snap.household_members, actorId, w.member_id, 'net-worth entries');
+      if (scoped) throw new Error(scoped);
+      w.is_deleted = 0; w.updated_at = nowIsoUtc(); this.persist();
+    }
   }
   async saveNetWorthSnapshot(input: SnapshotInput): Promise<NetWorthSnapshot> {
-    const workspaceId = this.assertCanAuthor(input.created_by);
+    const workspaceId = this.assertCanAuthor(input.created_by, input.actorId, 'manage_budgets_goals');
     const snap = this.ensureSnapshot();
-    const error = scopedWriteError(snap.household_members, input.created_by, input.member_id, 'snapshots');
+    const error = scopedWriteError(snap.household_members, input.actorId ?? input.created_by, input.member_id, 'snapshots');
     if (error) throw new Error(error);
     const record: NetWorthSnapshot = {
       ...createSyncMetadata({ id: generateId(), household_id: workspaceId, created_by: input.created_by,
@@ -1221,12 +1399,19 @@ export class WebKhazanixRepository implements KhazanixRepository {
     snap.net_worth_snapshots.push(record); this.persist(); return record;
   }
   async softDeleteSnapshot(id: string, actorId: MemberId): Promise<void> {
-    this.assertCanAuthor(actorId);
-    const r = this.ensureSnapshot().net_worth_snapshots.find((x) => x.id === id);
-    if (r) { this.assertRowWritable(r); r.is_deleted = 1; r.updated_at = nowIsoUtc(); this.persist(); }
+    this.assertCanAuthor(actorId, actorId, 'manage_budgets_goals');
+    const snap = this.ensureSnapshot();
+    const r = snap.net_worth_snapshots.find((x) => x.id === id);
+    if (r) {
+      this.assertRowWritable(r);
+      const scoped = scopedRecordWriteError(snap.household_members, actorId, r.member_id, 'snapshots');
+      if (scoped) throw new Error(scoped);
+      r.is_deleted = 1; r.updated_at = nowIsoUtc(); this.persist();
+    }
   }
 
-  async loadSampleData(): Promise<void> {
+  async loadSampleData(actorId: MemberId): Promise<void> {
+    this.assertCapability(actorId, 'manage_sample_data', this.activeWorkspace()?.id);
     const snap = this.ensureSnapshot();
     const workspace = this.activeWorkspace();
     if (!workspace) throw new Error('No workspace is open.');
@@ -1280,7 +1465,8 @@ export class WebKhazanixRepository implements KhazanixRepository {
     this.persist();
   }
 
-  async clearSampleData(): Promise<void> {
+  async clearSampleData(actorId: MemberId): Promise<void> {
+    this.assertCapability(actorId, 'manage_sample_data', this.activeWorkspace()?.id);
     const snap = this.ensureSnapshot();
     const workspace = this.activeWorkspace();
     if (!workspace) throw new Error('No workspace is open.');
@@ -1317,13 +1503,27 @@ export class WebKhazanixRepository implements KhazanixRepository {
     this.persist();
   }
 
+  async recordExport(input: { actorId: MemberId; detail: string }): Promise<void> {
+    const workspace = this.activeWorkspace();
+    if (!workspace) throw new Error('No workspace is open.');
+    this.assertCapability(input.actorId, 'export_backup', workspace.id);
+    this.appendAudit({
+      workspaceId: workspace.id, actorId: input.actorId,
+      action: 'backup_exported', targetType: 'backup', detail: input.detail,
+    });
+    this.persist();
+  }
+
   async importBackup(
     payload: BackupPayload,
-    targetWorkspaceId?: string
+    targetWorkspaceId: string | undefined,
+    actorId: MemberId
   ): Promise<{ mergedCount: number }> {
     const snap = this.ensureSnapshot();
     payload = { ...payload, tables: migrateLegacySnapshot(payload.tables).snapshot };
     const target = targetWorkspaceId ?? this.activeWorkspace()?.id ?? DEFAULT_HOUSEHOLD_ID;
+    // #36: importing a backup over a workspace is owner/admin only.
+    this.assertCapability(actorId, 'import_backup', target);
     const prepared = prepareBackupImportTables({
       payload,
       local: snap,
@@ -1363,6 +1563,13 @@ export class WebKhazanixRepository implements KhazanixRepository {
     snap.goal_contributions = mergeRecordsLww(snap.goal_contributions, payload.tables.goal_contributions ?? []);
     snap.wealth_items = mergeRecordsLww(snap.wealth_items, payload.tables.wealth_items ?? []);
     snap.net_worth_snapshots = mergeRecordsLww(snap.net_worth_snapshots, payload.tables.net_worth_snapshots ?? []);
+    // Append-only (#36): union by id; an import never rewrites history.
+    snap.audit_log = mergeAuditLog(snap.audit_log ?? [], payload.tables.audit_log ?? []);
+    this.appendAudit({
+      workspaceId: target, actorId, action: 'backup_imported',
+      targetType: 'backup',
+      detail: payload.scope === 'all' ? 'all workspaces' : 'one workspace',
+    });
     this.persist();
 
     const mergedCount =
@@ -1378,7 +1585,8 @@ export class WebKhazanixRepository implements KhazanixRepository {
       (payload.tables.savings_goals?.length ?? 0) +
       (payload.tables.goal_contributions?.length ?? 0) +
       (payload.tables.wealth_items?.length ?? 0) +
-      (payload.tables.net_worth_snapshots?.length ?? 0);
+      (payload.tables.net_worth_snapshots?.length ?? 0) +
+      (payload.tables.audit_log?.length ?? 0);
     return { mergedCount };
   }
 }

@@ -88,7 +88,7 @@ describe('sync and backup utilities', () => {
     const sample = buildSampleData(new Date('2026-12-28T00:00:00'));
     const payload = buildBackupPayload({ ...base, ...sample });
     const validated = validateBackupPayload(JSON.parse(JSON.stringify(payload)));
-    assert.equal(validated.schema_version, 8);
+    assert.equal(validated.schema_version, 9);
     assert.equal(validated.tables.transactions.length, sample.transactions.length);
 
     assert.throws(() => validateBackupPayload({ schema_version: 1, tables: {} }));

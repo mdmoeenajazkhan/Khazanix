@@ -582,6 +582,37 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_households_status ON households (status, is_deleted);
     `,
   },
+  {
+    version: 9,
+    name: '009_capabilities_audit_approver',
+    // #36: append-only audit_log (sync metadata like every domain table;
+    // created_by = actor; detail never carries entry content/amounts)
+    // + household_members.submits_to_member_id approver pointer (same
+    // workspace, no cycles — validated in src/utils/capabilities.ts).
+    // Additive only: existing rows get an empty log / null approver.
+    sql: `
+      ALTER TABLE household_members ADD COLUMN submits_to_member_id TEXT;
+      CREATE TABLE IF NOT EXISTS audit_log (
+        id TEXT PRIMARY KEY NOT NULL,
+        household_id TEXT NOT NULL,
+        created_by TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
+        updated_at TEXT NOT NULL,
+        is_deleted INTEGER NOT NULL DEFAULT 0 CHECK (is_deleted IN (0, 1)),
+        visibility TEXT NOT NULL DEFAULT 'shared' CHECK (visibility IN ('shared', 'private')),
+        action TEXT NOT NULL CHECK (action IN (
+          'member_added', 'member_role_changed', 'member_removed',
+          'member_approver_changed', 'workspace_created',
+          'workspace_archived', 'workspace_restored',
+          'backup_exported', 'backup_imported'
+        )),
+        target_type TEXT NOT NULL CHECK (target_type IN ('member', 'workspace', 'backup')),
+        target_id TEXT,
+        detail TEXT,
+        FOREIGN KEY (household_id) REFERENCES households(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_audit_household_updated ON audit_log (household_id, updated_at);
+    `,
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

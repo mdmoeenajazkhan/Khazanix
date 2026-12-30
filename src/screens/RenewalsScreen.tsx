@@ -55,6 +55,7 @@ export function RenewalsScreen({
     currencySymbol,
     currencyCode,
     markRenewalPaid,
+    canWriteActive,
     deleteRenewal,
     restoreRenewal,
   } = useAppData();
@@ -141,7 +142,7 @@ export function RenewalsScreen({
         subtitle="Plan annual bills month by month"
         right={
           <View style={styles.headerActions}>
-            <Button label="Add" icon="add" accessibilityLabel="Add renewal" onPress={openAdd} />
+            <Button label="Add" icon="add" accessibilityLabel="Add renewal" disabled={!canWriteActive} onPress={openAdd} />
             <SettingsAvatarButton onPress={onOpenSettings} />
           </View>
         }
@@ -281,24 +282,29 @@ export function RenewalsScreen({
                     <Button
                       label="Mark as Paid"
                       icon="checkmark-circle-outline"
+                      disabled={!canWriteActive}
                       accessibilityLabel={`Mark ${item.title} as paid`}
                       onPress={() => openPayModal(item)}
                       style={styles.flex}
                     />
-                    <IconButton
-                      icon="create-outline"
-                      label={`Edit ${item.title}`}
-                      onPress={() => {
-                        setEditing(item);
-                        setFormOpen(true);
-                      }}
-                    />
-                    <IconButton
-                      icon="trash-outline"
-                      label={`Delete ${item.title}`}
-                      color={colors.textMuted}
-                      onPress={() => void handleDelete(item)}
-                    />
+                    {canWriteActive ? (
+                      <>
+                        <IconButton
+                          icon="create-outline"
+                          label={`Edit ${item.title}`}
+                          onPress={() => {
+                            setEditing(item);
+                            setFormOpen(true);
+                          }}
+                        />
+                        <IconButton
+                          icon="trash-outline"
+                          label={`Delete ${item.title}`}
+                          color={colors.textMuted}
+                          onPress={() => void handleDelete(item)}
+                        />
+                      </>
+                    ) : null}
                   </View>
                 </Card>
               );

@@ -97,6 +97,7 @@ export function BudgetManagerSheet({
     scope,
     activeMember,
     canWriteActive,
+    canChangeScoped,
     prefs,
     currencySymbol,
     currencyCode,
@@ -132,6 +133,7 @@ export function BudgetManagerSheet({
   const scopeLabel =
     scope === 'combined' ? 'Household budgets' : `${getMemberLabel(scope)}'s budgets`;
   const memberId = scope === 'combined' ? null : scope;
+  const canChange = canChangeScoped(memberId);
   const formOpen = adding || editing !== null;
   const parsedAmount = parseAmountInput(amount);
   const amountValid = Number.isFinite(parsedAmount) && parsedAmount > 0;
@@ -233,15 +235,17 @@ export function BudgetManagerSheet({
             <BudgetProgressRow
               key={p.budget.id}
               progress={p}
-              onPress={canWriteActive ? () => openEdit(p.budget) : undefined}
+              onPress={canChange ? () => openEdit(p.budget) : undefined}
             />
           ))}
         </>
       )}
 
-      {!canWriteActive ? (
+      {!canChange ? (
         <Text style={styles.hint}>
-          {activeMember?.display_name ?? 'This member'} is a viewer and cannot change budgets.
+          {!canWriteActive
+            ? `${activeMember?.display_name ?? 'This member'} is a viewer and cannot change budgets.`
+            : `Only ${getMemberLabel(scope)} can change their personal budgets.`}
         </Text>
       ) : formOpen ? (
         <View style={styles.form}>

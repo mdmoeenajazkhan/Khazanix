@@ -91,6 +91,40 @@ export interface HouseholdMember extends SyncMetadata {
   joined_at: string; // ISO UTC
   /** Future Supabase auth link (M2); always null in M1 local-only model. */
   auth_user_id: string | null;
+  /**
+   * Approver pointer (#36 groundwork for #38): the member in the SAME
+   * workspace this member submits to. Null = no approver set. Owner/admin
+   * set it; validated same-workspace, not self, no cycles. No approval
+   * workflow reads it yet.
+   */
+  submits_to_member_id: MemberId | null;
+}
+
+/** Audit events recorded locally (#36). Append-only; see src/utils/audit.ts. */
+export type AuditAction =
+  | 'member_added'
+  | 'member_role_changed'
+  | 'member_removed'
+  | 'member_approver_changed'
+  | 'workspace_created'
+  | 'workspace_archived'
+  | 'workspace_restored'
+  | 'backup_exported'
+  | 'backup_imported';
+export type AuditTargetType = 'member' | 'workspace' | 'backup';
+
+/**
+ * One append-only audit row (#36). Carries the full sync metadata like
+ * every domain table (created_by = the actor), but NEVER entry content:
+ * no titles, amounts, notes or account details — only who did what kind
+ * of thing, to which member/workspace, and a short plain detail such as
+ * a role change ("member to admin") or an export scope.
+ */
+export interface AuditLogEntry extends SyncMetadata {
+  action: AuditAction;
+  target_type: AuditTargetType;
+  target_id: string | null;
+  detail: string | null;
 }
 
 export interface Account extends SyncMetadata {
@@ -278,6 +312,8 @@ export interface DatabaseSnapshot {
   goal_contributions: GoalContribution[];
   wealth_items: WealthItem[];
   net_worth_snapshots: NetWorthSnapshot[];
+  /** Append-only audit log (#36, schema/backup v9; older data = empty). */
+  audit_log: AuditLogEntry[];
 }
 
 export interface BackupPayload {
@@ -286,7 +322,7 @@ export interface BackupPayload {
   exported_at: string;
   /** Workspace the export was made from (active workspace at export). */
   household_id: string;
-  /** v8 (#35): 'all' = every workspace on the device; 'workspace' = one. */
+  /** v8+ (#35): 'all' = every workspace on the device; 'workspace' = one. */
   scope?: 'all' | 'workspace';
   tables: DatabaseSnapshot;
 }

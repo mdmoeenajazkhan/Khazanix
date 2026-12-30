@@ -44,6 +44,8 @@ import {
 import { getSupabaseSyncReadiness } from '../services/supabaseConfig';
 import { CURRENCY_OPTIONS, type Household, type HouseholdMember, type ThemePreference } from '../types/domain';
 import { memberProfileSummary, roleLabel } from '../utils/members';
+import { auditEntryText } from '../utils/audit';
+import { CAPABILITY_REASONS } from '../utils/capabilities';
 import { workspaceTypeLabel } from '../utils/workspaces';
 import { confirmAction, showMessage } from '../utils/alerts';
 
@@ -54,6 +56,10 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
     activeMember,
     canWriteActive,
     canManageMembersActive,
+    can,
+    auditLog,
+    getMemberLabel,
+    recordExport,
     accounts,
     currencySymbol,
     snapshot,
@@ -189,6 +195,7 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
   const doExportJson = async () => {
     try {
       setBusy(true);
+      await recordExport(backupScope === 'all' ? 'all workspaces, plain' : 'one workspace, plain');
       const res = await exportJsonBackup(fullSnapshot, '0.2.0', backupScope, household?.id);
       await markBackupExported();
       showToast({
@@ -224,6 +231,7 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
     }
     try {
       setBusy(true);
+      await recordExport(backupScope === 'all' ? 'all workspaces, encrypted' : 'one workspace, encrypted');
       const res = await exportEncryptedBackup(fullSnapshot, exportPassword, '0.2.0', backupScope, household?.id);
       await markBackupExported();
       setExportPassword('');
@@ -244,6 +252,7 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
   const handleExportCsv = async () => {
     try {
       setBusy(true);
+      await recordExport('transactions CSV');
       const res = await exportTransactionsCsv(snapshot);
       showToast({
         message: res.shared
@@ -525,11 +534,15 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
               <ListRow
                 leading={<Avatar name={member.display_name} color={member.color} />}
                 title={member.display_name}
-                subtitle={
-                  isActive
-                    ? `${memberProfileSummary(member)} · active now`
-                    : memberProfileSummary(member)
-                }
+                subtitle={[
+                  memberProfileSummary(member),
+                  member.submits_to_member_id
+                    ? `submits to ${getMemberLabel(member.submits_to_member_id)}`
+                    : null,
+                  isActive ? 'active now' : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
                 trailing={
                   <Badge
                     label={roleLabel(member.role)}
@@ -594,6 +607,36 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
           active member.
         </Text>
       </Card>
+
+      {can('view_audit_log') ? (
+        <>
+          <SectionHeader
+            title="Activity log"
+            subtitle={`Member, workspace and backup changes in ${household?.name ?? 'this workspace'}`}
+          />
+          <Card style={styles.card}>
+            {auditLog.length === 0 ? (
+              <Text style={styles.actionDesc}>
+                Nothing yet. Adding or removing members, role and approver changes,
+                archiving, and backup exports/imports will appear here.
+              </Text>
+            ) : (
+              auditLog.slice(0, 50).map((entry) => (
+                <ListRow
+                  key={entry.id}
+                  title={auditEntryText(entry, getMemberLabel, household?.name)}
+                  subtitle={new Date(entry.updated_at).toLocaleString('en-IN')}
+                />
+              ))
+            )}
+            <Text style={styles.actionDesc}>
+              Only the owner and admins can see this. It records who changed members,
+              workspaces and backups — never entry names or amounts — and entries
+              cannot be edited or removed.
+            </Text>
+          </Card>
+        </>
+      ) : null}
 
       <SectionHeader title="Appearance" subtitle="Applies on this device only" />
       <Card style={styles.card}>
@@ -718,30 +761,36 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
         <ListRow
           title="Export encrypted backup"
           subtitle="Password-protected full copy. Only that password can open it — there is no recovery."
-          onPress={busy ? undefined : () => setExportPasswordOpen(true)}
+          onPress={busy || !can('export_backup') ? undefined : () => setExportPasswordOpen(true)}
           trailing={<RowChevron />}
         />
         <View style={styles.sep} />
         <ListRow
           title="Import backup"
           subtitle={`Encrypted or older plain backup; newer records win. A single-workspace backup imports into ${household?.name ?? 'the open workspace'}.`}
-          onPress={busy ? undefined : () => void handleImportJson()}
+          onPress={busy || !can('import_backup') ? undefined : () => void handleImportJson()}
           trailing={<RowChevron />}
         />
         <View style={styles.sep} />
         <ListRow
           title="Export backup without encryption"
           subtitle="Plain file anyone can read. Only if you really need it."
-          onPress={busy ? undefined : handleExportJson}
+          onPress={busy || !can('export_backup') ? undefined : handleExportJson}
           trailing={<RowChevron />}
         />
         <View style={styles.sep} />
         <ListRow
           title="Export transactions (CSV)"
           subtitle={`Spreadsheet-ready copy of ${household?.name ?? 'this workspace'} only.`}
-          onPress={busy ? undefined : () => void handleExportCsv()}
+          onPress={busy || !can('export_backup') ? undefined : () => void handleExportCsv()}
           trailing={<RowChevron />}
         />
+        {!can('export_backup') ? (
+          <Text style={styles.actionDesc}>{CAPABILITY_REASONS.export_backup}</Text>
+        ) : null}
+        {!can('import_backup') && can('export_backup') ? (
+          <Text style={styles.actionDesc}>{CAPABILITY_REASONS.import_backup}</Text>
+        ) : null}
       </Card>
 
       <SectionHeader title="Sample Data" />
@@ -759,11 +808,12 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
           />
         </View>
         {hasSampleData ? (
-          <Button label="Clear Sample Data" variant="danger" onPress={handleClearSample} />
+          <Button label="Clear Sample Data" variant="danger" disabled={!can('manage_sample_data')} onPress={handleClearSample} />
         ) : (
           <Button
             label="Load Sample Data"
             variant="secondary"
+            disabled={!can('manage_sample_data')}
             onPress={() => {
               void loadSampleData().then(() =>
                 showToast({ message: 'Sample data loaded — labelled Sample throughout.' })
@@ -774,6 +824,7 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
         <Text style={styles.actionDesc}>
           Sample data is demo content for exploring. Clearing it also removes the sample
           accounts; your own records are never touched.
+          {!can('manage_sample_data') ? ` ${CAPABILITY_REASONS.manage_sample_data}` : ''}
         </Text>
       </Card>
 
@@ -793,7 +844,7 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
             : 'Family sync is not set up yet. Your records stay on this device.'}
         </Text>
         <Text style={styles.advancedLine}>App version: 0.2.0</Text>
-        <Text style={styles.advancedLine}>Database schema: v8 (workspaces, member UUIDs, sync-ready)</Text>
+        <Text style={styles.advancedLine}>Database schema: v9 (workspaces, capabilities, audit log, member UUIDs, sync-ready)</Text>
         <Text style={styles.advancedLine}>
           Storage: {Platform.OS === 'web' ? 'browser storage (web preview)' : 'on-device database'}
         </Text>

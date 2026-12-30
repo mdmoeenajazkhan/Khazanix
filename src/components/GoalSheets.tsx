@@ -69,12 +69,13 @@ export function GoalProgressRow({ progress, onPress }: { progress: GoalProgress;
 
 export function GoalsSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const data = useAppData();
-  const { goals, contributions, scope, activeMember, canWriteActive, prefs,
+  const { goals, contributions, scope, activeMember, canWriteActive, canChangeScoped, prefs,
     currencySymbol, currencyCode, getMemberLabel } = data;
   const styles = useThemedStyles(createStyles);
   const toast = useToast();
   const actorId = activeMember?.id ?? prefs.active_member_id;
   const memberId = scope === 'combined' ? null : scope;
+  const canChange = canChangeScoped(memberId);
   const rows = useMemo(() => goalProgressList(goals, contributions, scope), [goals, contributions, scope]);
   const fmt = (v: number) => formatCurrency(v, currencySymbol, currencyCode);
 
@@ -194,7 +195,7 @@ export function GoalsSheet({ visible, onClose }: { visible: boolean; onClose: ()
             <ListRow key={c.id}
               title={`${fmt(c.amount)} · ${formatShortDate(c.occurred_at)}`}
               subtitle={[c.note, getMemberLabel(c.created_by)].filter(Boolean).join(' · ')}
-              trailing={canWriteActive ? (
+              trailing={canChange ? (
                 <Button label="Remove" variant="ghost"
                   accessibilityLabel={`Remove contribution ${fmt(c.amount)}`}
                   onPress={() => void data.deleteContribution(c.id).then(() =>
@@ -203,7 +204,7 @@ export function GoalsSheet({ visible, onClose }: { visible: boolean; onClose: ()
               ) : undefined}
             />
           ))}
-          {canWriteActive ? (
+          {canChange ? (
             <>
               <AmountField label="Add contribution" value={contribAmount} onChangeText={setContribAmount}
                 currencySymbol={currencySymbol} />
@@ -231,8 +232,10 @@ export function GoalsSheet({ visible, onClose }: { visible: boolean; onClose: ()
         </View>
       ) : null}
 
-      {!canWriteActive ? (
-        <Text style={styles.hint}>{activeMember?.display_name ?? 'This member'} is a viewer and cannot change goals.</Text>
+      {!canChange ? (
+        <Text style={styles.hint}>{!canWriteActive
+          ? `${activeMember?.display_name ?? 'This member'} is a viewer and cannot change goals.`
+          : `Only ${getMemberLabel(scope)} can change their personal goals.`}</Text>
       ) : formOpen ? (
         <View style={styles.form}>
           <Text style={styles.label}>{editing ? 'Edit goal' : 'New goal'}</Text>
@@ -270,11 +273,12 @@ const LIABILITY_CATEGORIES: WealthCategory[] = ['home_loan', 'car_loan', 'person
 export function NetWorthSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const data = useAppData();
   const { accounts, transactions, wealthItems, netWorthSnapshots, scope, activeMember,
-    canWriteActive, prefs, currencySymbol, currencyCode, getMemberLabel } = data;
+    canWriteActive, canChangeScoped, prefs, currencySymbol, currencyCode, getMemberLabel } = data;
   const styles = useThemedStyles(createStyles);
   const toast = useToast();
   const actorId = activeMember?.id ?? prefs.active_member_id;
   const memberId = scope === 'combined' ? null : scope;
+  const canChange = canChangeScoped(memberId);
   const summary = useMemo(
     () => computeNetWorth(accounts, transactions, wealthItems, scope),
     [accounts, transactions, wealthItems, scope]);
@@ -375,7 +379,7 @@ export function NetWorthSheet({ visible, onClose }: { visible: boolean; onClose:
             trailing={<MoneyText amount={l.amount} currencySymbol={currencySymbol} tone="expense" />} />
         ))}
 
-      {summary.manualItems.length > 0 && canWriteActive ? (
+      {summary.manualItems.length > 0 && canChange ? (
         <>
           <Text style={styles.label}>Manual entries — tap to update the value</Text>
           {summary.manualItems.map((w) => (
@@ -400,8 +404,10 @@ export function NetWorthSheet({ visible, onClose }: { visible: boolean; onClose:
         <Text style={styles.hint}>Save a snapshot to start a history you can compare against.</Text>
       )}
 
-      {!canWriteActive ? (
-        <Text style={styles.hint}>{activeMember?.display_name ?? 'This member'} is a viewer and cannot change net-worth entries.</Text>
+      {!canChange ? (
+        <Text style={styles.hint}>{!canWriteActive
+          ? `${activeMember?.display_name ?? 'This member'} is a viewer and cannot change net-worth entries.`
+          : `Only ${getMemberLabel(scope)} can change their personal net-worth entries.`}</Text>
       ) : formOpen ? (
         <View style={styles.form}>
           <Text style={styles.label}>{editing ? 'Edit manual entry' : 'New manual entry'}</Text>
