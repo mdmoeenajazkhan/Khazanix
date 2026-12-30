@@ -4,6 +4,7 @@ import {
   type Account,
   type Attachment,
   type BackupPayload,
+  type CategoryBudget,
   type DatabaseSnapshot,
   type DevicePreferences,
   type HouseholdMember,
@@ -22,6 +23,7 @@ import {
   removeMemberError,
   updateMemberError,
 } from '../utils/members';
+import { applyBudgetRestore, applyBudgetUpdate, budgetWriteError } from '../utils/budgets';
 import {
   advanceRenewalDueDate,
   applyAttachmentRestore,
@@ -42,11 +44,13 @@ import { createSyncMetadata, mergeRecordsLww, nowIsoUtc } from '../utils/sync';
 import type {
   CreateAccountInput,
   CreateAttachmentInput,
+  CreateBudgetInput,
   CreateRenewalInput,
   CreateTransactionInput,
   KhazanixRepository,
   MarkRenewalPaidOptions,
   UpdateAttachmentInput,
+  UpdateBudgetInput,
   UpdateRenewalInput,
   UpdateTransactionInput,
 } from './repository';
@@ -109,6 +113,9 @@ export class WebKhazanixRepository implements KhazanixRepository {
         // and partner roles; rewrite to member UUIDs (idempotent).
         const migrated = migrateLegacySnapshot(JSON.parse(raw) as DatabaseSnapshot);
         this.snapshot = migrated.snapshot;
+        if (!Array.isArray(this.snapshot.category_budgets)) {
+          this.snapshot.category_budgets = [];
+        }
         let migrationDirty = migrated.changed;
         // Catalog additions reach existing installs, idempotently (UI-3).
         const merged = mergeBaseCategories(this.snapshot.categories);
@@ -134,6 +141,7 @@ export class WebKhazanixRepository implements KhazanixRepository {
       transactions: [],
       recurring_renewals: [],
       attachments: [],
+      category_budgets: [],
     };
     this.persist();
     return this.snapshot;
@@ -181,6 +189,7 @@ export class WebKhazanixRepository implements KhazanixRepository {
         a.next_due_date.localeCompare(b.next_due_date)
       ),
       attachments: [...snap.attachments].sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
+      category_budgets: [...(snap.category_budgets ?? [])].sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
     };
   }
 
@@ -566,6 +575,80 @@ export class WebKhazanixRepository implements KhazanixRepository {
     this.persist();
   }
 
+
+  async createBudget(input: CreateBudgetInput): Promise<CategoryBudget> {
+    const snap = this.ensureSnapshot();
+    const error = budgetWriteError(snap.household_members, snap.category_budgets, snap.categories, {
+      actorId: input.created_by,
+      category_id: input.category_id,
+      member_id: input.member_id,
+      monthly_amount: input.monthly_amount,
+    });
+    if (error) throw new Error(error);
+    const record: CategoryBudget = {
+      ...createSyncMetadata({
+        id: generateId(),
+        created_by: input.created_by,
+        visibility: input.member_id === null ? 'shared' : 'private',
+      }),
+      category_id: input.category_id,
+      member_id: input.member_id,
+      monthly_amount: Math.abs(input.monthly_amount),
+      rollover: input.rollover ? 1 : 0,
+      is_sample: 0,
+    };
+    snap.category_budgets.push(record);
+    this.persist();
+    return record;
+  }
+
+  async updateBudget(input: UpdateBudgetInput): Promise<CategoryBudget> {
+    const snap = this.ensureSnapshot();
+    const index = snap.category_budgets.findIndex((b) => b.id === input.id);
+    if (index < 0) throw new Error('Budget not found.');
+    const error = budgetWriteError(snap.household_members, snap.category_budgets, snap.categories, {
+      actorId: input.actorId,
+      category_id: input.category_id,
+      member_id: input.member_id,
+      monthly_amount: input.monthly_amount,
+      editingId: input.id,
+    });
+    if (error) throw new Error(error);
+    const existing = snap.category_budgets[index];
+    const updated = applyBudgetUpdate(
+      existing,
+      {
+        category_id: input.category_id,
+        member_id: input.member_id,
+        monthly_amount: input.monthly_amount,
+        rollover: input.rollover ?? existing.rollover === 1,
+      },
+      nowIsoUtc()
+    );
+    snap.category_budgets[index] = updated;
+    this.persist();
+    return updated;
+  }
+
+  async softDeleteBudget(id: string, actorId: MemberId): Promise<void> {
+    this.assertCanAuthor(actorId);
+    const snap = this.ensureSnapshot();
+    const target = snap.category_budgets.find((b) => b.id === id);
+    if (!target) return;
+    target.is_deleted = 1;
+    target.updated_at = nowIsoUtc();
+    this.persist();
+  }
+
+  async restoreBudget(id: string, actorId: MemberId): Promise<void> {
+    this.assertCanAuthor(actorId);
+    const snap = this.ensureSnapshot();
+    const index = snap.category_budgets.findIndex((b) => b.id === id);
+    if (index < 0) return;
+    snap.category_budgets[index] = applyBudgetRestore(snap.category_budgets[index], nowIsoUtc());
+    this.persist();
+  }
+
   async loadSampleData(): Promise<void> {
     const snap = this.ensureSnapshot();
     // Demo entries need a second member: reuse an existing non-owner, or
@@ -595,11 +678,13 @@ export class WebKhazanixRepository implements KhazanixRepository {
     snap.recurring_renewals = mergeRecordsLww(snap.recurring_renewals, sample.recurring_renewals);
     snap.transactions = mergeRecordsLww(snap.transactions, sample.transactions);
     snap.attachments = mergeRecordsLww(snap.attachments, sample.attachments);
+    snap.category_budgets = mergeRecordsLww(snap.category_budgets, sample.category_budgets);
     this.persist();
   }
 
   async clearSampleData(): Promise<void> {
     const snap = this.ensureSnapshot();
+    snap.category_budgets = snap.category_budgets.filter((b) => b.is_sample !== 1);
     snap.attachments = snap.attachments.filter((a) => a.is_sample !== 1);
     snap.transactions = snap.transactions.filter((t) => t.is_sample !== 1);
     snap.recurring_renewals = snap.recurring_renewals.filter((r) => r.is_sample !== 1);
@@ -621,6 +706,7 @@ export class WebKhazanixRepository implements KhazanixRepository {
     snap.recurring_renewals = mergeRecordsLww(snap.recurring_renewals, payload.tables.recurring_renewals);
     snap.transactions = mergeRecordsLww(snap.transactions, payload.tables.transactions);
     snap.attachments = mergeRecordsLww(snap.attachments, payload.tables.attachments);
+    snap.category_budgets = mergeRecordsLww(snap.category_budgets, payload.tables.category_budgets ?? []);
     this.persist();
 
     const mergedCount =
@@ -630,7 +716,8 @@ export class WebKhazanixRepository implements KhazanixRepository {
       payload.tables.categories.length +
       payload.tables.recurring_renewals.length +
       payload.tables.transactions.length +
-      payload.tables.attachments.length;
+      payload.tables.attachments.length +
+      (payload.tables.category_budgets?.length ?? 0);
     return { mergedCount };
   }
 }

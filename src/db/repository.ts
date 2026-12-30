@@ -4,6 +4,7 @@ import type {
   Attachment,
   AttachmentType,
   BackupPayload,
+  CategoryBudget,
   DatabaseSnapshot,
   DevicePreferences,
   LinkedEntityType,
@@ -118,6 +119,24 @@ export interface CreateAccountInput {
   visibility?: Visibility;
 }
 
+export interface CreateBudgetInput {
+  category_id: string;
+  /** null = household budget (Combined); set = that member's personal budget. */
+  member_id: MemberId | null;
+  monthly_amount: number;
+  rollover?: boolean;
+  created_by: MemberId;
+}
+
+export interface UpdateBudgetInput {
+  id: string;
+  category_id: string;
+  member_id: MemberId | null;
+  monthly_amount: number;
+  rollover?: boolean;
+  actorId: MemberId;
+}
+
 export interface MarkRenewalPaidOptions {
   renewalId: string;
   paidDate: string;
@@ -178,6 +197,12 @@ export interface KhazanixRepository {
   updateAttachment(input: UpdateAttachmentInput): Promise<Attachment>;
   softDeleteAttachment(id: string): Promise<void>;
   restoreAttachment(id: string): Promise<void>;
+
+  createBudget(input: CreateBudgetInput): Promise<CategoryBudget>;
+  /** Edit preserving id/household_id/created_by; refreshes updated_at. */
+  updateBudget(input: UpdateBudgetInput): Promise<CategoryBudget>;
+  softDeleteBudget(id: string, actorId: MemberId): Promise<void>;
+  restoreBudget(id: string, actorId: MemberId): Promise<void>;
 
   loadSampleData(): Promise<void>;
   clearSampleData(): Promise<void>;

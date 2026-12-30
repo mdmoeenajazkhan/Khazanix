@@ -140,6 +140,24 @@ create index if not exists idx_renewals_household_updated on public.recurring_re
 create index if not exists idx_renewals_household_due on public.recurring_renewals (household_id, next_due_date asc);
 create index if not exists idx_attachments_household_updated on public.attachments (household_id, updated_at);
 
+-- Category budgets (#18, local schema v4). member_id null = household
+-- budget (Combined/shared); set = personal budget for that member.
+create table if not exists public.category_budgets (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households(id) on delete cascade,
+  created_by text not null check (created_by in ('me', 'spouse')) default 'me',
+  updated_at timestamptz not null default now(),
+  is_deleted smallint not null default 0 check (is_deleted in (0, 1)),
+  visibility text not null default 'shared' check (visibility in ('shared', 'private')),
+  category_id uuid not null references public.categories(id) on delete restrict,
+  member_id uuid references public.household_members(id) on delete set null,
+  monthly_amount numeric(14,2) not null check (monthly_amount > 0),
+  rollover smallint not null default 0 check (rollover in (0, 1)),
+  is_sample smallint not null default 0 check (is_sample in (0, 1))
+);
+create index if not exists idx_budgets_household_updated on public.category_budgets (household_id, updated_at);
+create index if not exists idx_budgets_category_member on public.category_budgets (category_id, member_id);
+
 -- =============================================================================
 -- Helper Functions for Row-Level Security (RLS)
 -- =============================================================================
@@ -186,6 +204,7 @@ alter table public.categories enable row level security;
 alter table public.transactions enable row level security;
 alter table public.recurring_renewals enable row level security;
 alter table public.attachments enable row level security;
+alter table public.category_budgets enable row level security;
 
 -- Households: members can read; owner can update
 create policy "households_select_member"
@@ -339,6 +358,29 @@ create policy "attachments_insert_member"
 
 create policy "attachments_update_member"
   on public.attachments for update
+  using (
+    public.is_household_member(household_id)
+    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+  )
+  with check (public.is_household_member(household_id));
+
+-- Category budgets (household shared; personal budgets private to creator)
+create policy "category_budgets_select_household"
+  on public.category_budgets for select
+  using (
+    public.is_household_member(household_id)
+    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+  );
+
+create policy "category_budgets_insert_member"
+  on public.category_budgets for insert
+  with check (
+    public.is_household_member(household_id)
+    and created_by = public.current_member_key(household_id)
+  );
+
+create policy "category_budgets_update_member"
+  on public.category_budgets for update
   using (
     public.is_household_member(household_id)
     and (visibility = 'shared' or created_by = public.current_member_key(household_id))

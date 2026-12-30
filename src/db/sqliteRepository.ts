@@ -8,6 +8,7 @@ import {
   type Attachment,
   type BackupPayload,
   type Category,
+  type CategoryBudget,
   type DatabaseSnapshot,
   type DevicePreferences,
   type Household,
@@ -33,6 +34,7 @@ import {
   applyRenewalUpdate,
   applyTransactionUpdate,
 } from '../utils/finance';
+import { applyBudgetRestore, applyBudgetUpdate, budgetWriteError } from '../utils/budgets';
 import { resolveOnboardingFlag, sampleAccountsToReflag } from '../utils/onboarding';
 import { normalizeThemePreference } from '../utils/themePreference';
 import { generateId } from '../utils/id';
@@ -40,11 +42,13 @@ import { createSyncMetadata, nowIsoUtc, resolveLastWriteWins } from '../utils/sy
 import type {
   CreateAccountInput,
   CreateAttachmentInput,
+  CreateBudgetInput,
   CreateRenewalInput,
   CreateTransactionInput,
   KhazanixRepository,
   MarkRenewalPaidOptions,
   UpdateAttachmentInput,
+  UpdateBudgetInput,
   UpdateRenewalInput,
   UpdateTransactionInput,
 } from './repository';
@@ -289,6 +293,7 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
       transactions,
       recurring_renewals,
       attachments,
+      category_budgets,
     ] = await Promise.all([
       db.getAllAsync<Household>('SELECT * FROM households'),
       db.getAllAsync<HouseholdMember>('SELECT * FROM household_members'),
@@ -301,6 +306,7 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
         'SELECT * FROM recurring_renewals ORDER BY next_due_date ASC'
       ),
       db.getAllAsync<Attachment>('SELECT * FROM attachments ORDER BY updated_at DESC'),
+      db.getAllAsync<CategoryBudget>('SELECT * FROM category_budgets ORDER BY updated_at DESC'),
     ]);
 
     return {
@@ -311,6 +317,7 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
       transactions,
       recurring_renewals,
       attachments,
+      category_budgets,
     };
   }
 
@@ -882,6 +889,114 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
     ]);
   }
 
+
+  async createBudget(input: CreateBudgetInput): Promise<CategoryBudget> {
+    const db = await this.getDb();
+    const [members, budgets, categories] = await Promise.all([
+      this.getMembers(db),
+      db.getAllAsync<CategoryBudget>('SELECT * FROM category_budgets'),
+      db.getAllAsync<Category>('SELECT * FROM categories'),
+    ]);
+    const error = budgetWriteError(members, budgets, categories, {
+      actorId: input.created_by,
+      category_id: input.category_id,
+      member_id: input.member_id,
+      monthly_amount: input.monthly_amount,
+    });
+    if (error) throw new Error(error);
+    const record: CategoryBudget = {
+      ...createSyncMetadata({
+        id: generateId(),
+        created_by: input.created_by,
+        visibility: input.member_id === null ? 'shared' : 'private',
+      }),
+      category_id: input.category_id,
+      member_id: input.member_id,
+      monthly_amount: Math.abs(input.monthly_amount),
+      rollover: input.rollover ? 1 : 0,
+      is_sample: 0,
+    };
+    await db.runAsync(
+      `INSERT INTO category_budgets (
+        id, household_id, created_by, updated_at, is_deleted, visibility,
+        category_id, member_id, monthly_amount, rollover, is_sample
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        record.id, record.household_id, record.created_by, record.updated_at,
+        record.is_deleted, record.visibility, record.category_id,
+        record.member_id, record.monthly_amount, record.rollover, record.is_sample,
+      ]
+    );
+    return record;
+  }
+
+  async updateBudget(input: UpdateBudgetInput): Promise<CategoryBudget> {
+    const db = await this.getDb();
+    const existing = await db.getFirstAsync<CategoryBudget>(
+      'SELECT * FROM category_budgets WHERE id = ? LIMIT 1',
+      [input.id]
+    );
+    if (!existing) throw new Error('Budget not found.');
+    const [members, budgets, categories] = await Promise.all([
+      this.getMembers(db),
+      db.getAllAsync<CategoryBudget>('SELECT * FROM category_budgets'),
+      db.getAllAsync<Category>('SELECT * FROM categories'),
+    ]);
+    const error = budgetWriteError(members, budgets, categories, {
+      actorId: input.actorId,
+      category_id: input.category_id,
+      member_id: input.member_id,
+      monthly_amount: input.monthly_amount,
+      editingId: input.id,
+    });
+    if (error) throw new Error(error);
+    const updated = applyBudgetUpdate(
+      existing,
+      {
+        category_id: input.category_id,
+        member_id: input.member_id,
+        monthly_amount: input.monthly_amount,
+        rollover: input.rollover ?? existing.rollover === 1,
+      },
+      nowIsoUtc()
+    );
+    await db.runAsync(
+      `UPDATE category_budgets
+       SET category_id = ?, member_id = ?, monthly_amount = ?, rollover = ?,
+           visibility = ?, updated_at = ?
+       WHERE id = ?`,
+      [
+        updated.category_id, updated.member_id, updated.monthly_amount,
+        updated.rollover, updated.visibility, updated.updated_at, updated.id,
+      ]
+    );
+    return updated;
+  }
+
+  async softDeleteBudget(id: string, actorId: MemberId): Promise<void> {
+    const db = await this.getDb();
+    await this.assertCanAuthor(db, actorId);
+    await db.runAsync('UPDATE category_budgets SET is_deleted = 1, updated_at = ? WHERE id = ?', [
+      nowIsoUtc(),
+      id,
+    ]);
+  }
+
+  async restoreBudget(id: string, actorId: MemberId): Promise<void> {
+    const db = await this.getDb();
+    await this.assertCanAuthor(db, actorId);
+    const existing = await db.getFirstAsync<CategoryBudget>(
+      'SELECT * FROM category_budgets WHERE id = ? LIMIT 1',
+      [id]
+    );
+    if (!existing) return;
+    const restored = applyBudgetRestore(existing, nowIsoUtc());
+    await db.runAsync(
+      'UPDATE category_budgets SET is_deleted = 0, updated_at = ? WHERE id = ?',
+      [restored.updated_at, id]
+    );
+  }
+
   private async loadSampleDataInternal(db: SQLite.SQLiteDatabase): Promise<void> {
     await this.ensureBaseCatalog(db);
     // Demo entries need a second member: reuse an existing non-owner, or
@@ -1008,6 +1123,20 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
           ]
         );
       }
+
+      for (const b of sample.category_budgets) {
+        await txn.runAsync(
+          `INSERT OR REPLACE INTO category_budgets (
+            id, household_id, created_by, updated_at, is_deleted, visibility,
+            category_id, member_id, monthly_amount, rollover, is_sample
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            b.id, b.household_id, b.created_by, b.updated_at, b.is_deleted,
+            b.visibility, b.category_id, b.member_id, b.monthly_amount,
+            b.rollover, b.is_sample,
+          ]
+        );
+      }
     });
   }
 
@@ -1022,6 +1151,7 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
     await db.withExclusiveTransactionAsync(async (txn) => {
       // Purge demo records incl. sample accounts (F3). A sample account
       // still referenced by a remaining user record is kept, never orphaned.
+      await txn.runAsync('DELETE FROM category_budgets WHERE is_sample = 1');
       await txn.runAsync('DELETE FROM attachments WHERE is_sample = 1');
       await txn.runAsync('DELETE FROM transactions WHERE is_sample = 1');
       await txn.runAsync('DELETE FROM recurring_renewals WHERE is_sample = 1');
@@ -1062,6 +1192,7 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
     const renewals = pickWinner(current.recurring_renewals, payload.tables.recurring_renewals);
     const transactions = pickWinner(current.transactions, payload.tables.transactions);
     const attachments = pickWinner(current.attachments, payload.tables.attachments);
+    const budgets = pickWinner(current.category_budgets, payload.tables.category_budgets ?? []);
 
     const mergedMembers = [
       ...current.household_members.filter((m) => !members.some((w) => w.id === m.id)),
@@ -1177,6 +1308,21 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
             att.title, att.attachment_type, att.linked_entity_type, att.linked_entity_id,
             att.file_name, att.mime_type, att.local_file_uri, att.provider, att.policy_number,
             att.notes, att.expiry_date ?? null, att.is_sample ?? 0,
+          ]
+        );
+        mergedCount += 1;
+      }
+
+      for (const b of budgets) {
+        await txn.runAsync(
+          `INSERT OR REPLACE INTO category_budgets (
+            id, household_id, created_by, updated_at, is_deleted, visibility,
+            category_id, member_id, monthly_amount, rollover, is_sample
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            b.id, b.household_id, b.created_by, b.updated_at, b.is_deleted,
+            b.visibility, b.category_id, b.member_id, b.monthly_amount,
+            b.rollover ?? 0, b.is_sample ?? 0,
           ]
         );
         mergedCount += 1;

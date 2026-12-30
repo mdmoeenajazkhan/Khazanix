@@ -98,6 +98,22 @@ export interface RecurringRenewal extends SyncMetadata {
   is_sample: 0 | 1;
 }
 
+/**
+ * Monthly category budget (#18). `member_id = null` is the household
+ * budget, evaluated in Combined scope against shared spend only; a
+ * member budget is evaluated only in that member's scope against their
+ * own spend (shared + private). The two never mix, so nothing is
+ * double-counted. Parent-category budgets include child spend.
+ */
+export interface CategoryBudget extends SyncMetadata {
+  category_id: string;
+  member_id: MemberId | null;
+  monthly_amount: number;
+  /** Carry last month's unspent amount into this month when 1. */
+  rollover: 0 | 1;
+  is_sample: 0 | 1;
+}
+
 export interface Attachment extends SyncMetadata {
   title: string;
   attachment_type: AttachmentType;
@@ -138,6 +154,7 @@ export interface DatabaseSnapshot {
   transactions: Transaction[];
   recurring_renewals: RecurringRenewal[];
   attachments: Attachment[];
+  category_budgets: CategoryBudget[];
 }
 
 export interface BackupPayload {

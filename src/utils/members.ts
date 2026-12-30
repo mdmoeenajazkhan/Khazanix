@@ -220,6 +220,7 @@ const SNAPSHOT_TABLES = [
   'transactions',
   'recurring_renewals',
   'attachments',
+  'category_budgets',
 ] as const;
 
 /**
