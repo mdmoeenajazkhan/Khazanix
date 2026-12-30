@@ -1,0 +1,13 @@
+name: Task
+description: A bounded piece of work (docs, tests, housekeeping)
+title: "[Task] "
+labels: [task]
+body:
+  - type: textarea
+    id: what
+    attributes: { label: What & why, description: "Bounded outcome and why now. Link parent epic/story." }
+    validations: { required: true }
+  - type: textarea
+    id: acceptance
+    attributes: { label: Acceptance criteria, description: "Checklist; state how completion is verified." }
+    validations: { required: true }

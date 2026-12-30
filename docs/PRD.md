@@ -9,7 +9,8 @@ Couples and families in India juggle salaries, UPI/card spends, weekend trips, v
 
 ## 2. Personas
 1. **Primary Owner:** Sets up the household, accounts, categories, annual policies (term life, family floater medical, car insurance), manages members and backups, logs daily spends, and prepares tax/trip summaries.
-2. **Household members (admin/member/viewer):** Spouse, parents, or other family added by the owner/admin. Members/admins log shared or personal expenses quickly via `+ Quick Add`; viewers look without editing. Today they share one device; joining from their own phone arrives with invites (M3).
+2. **Household members (admin/member/viewer):** Any person added by name by the owner/admin — relationship is never assumed or required. Members/admins log shared or personal expenses quickly via `+ Quick Add`; viewers look without editing. Today they share one device; joining from their own phone arrives with invites (M3).
+3. **Planned personas (Epic #33, not shipped):** joint family (parents + adult children, elder viewer), flatmates (monthly close, join/leave), caregiver managing parents' money, accountant/CA read-only viewer, small company/team (2–20, submit/approve/reimburse), club/society treasurer + committee viewers. See [COMPETITIVE_MEMBERS.md](COMPETITIVE_MEMBERS.md).
 
 ## 3. Scope Breakdown
 
@@ -35,6 +36,13 @@ Full analysis: [COMPETITIVE_ANALYSIS.md](COMPETITIVE_ANALYSIS.md) (12 competitor
 - **Next:** #22 goals + manual net worth + FY summary — **shipped in Unreleased** (household/personal goals with manual contributions and monthly-needed in the Home monthly picture; manual wealth values labelled with as-of/staleness, dated snapshots; FY Apr–Mar 80C/80D/home-loan/HRA totals by tag/category mapping, text/CSV share, not tax advice; schema/backup v6). Remaining Next: #23 two-phone sync preserving scopes/private hiding, building on INVITES_PLAN M2–M4 (E2EE vs RLS decision required).
 - **Later (only on evidence):** optional Account-Aggregator import via a partner, paid tier for sync/backup hosting (local core + export always free), widgets, Hindi UI, on-device vault OCR-lite.
 - **Explicit non-goals:** SMS inbox permission, ads/entry caps, loan/MF/insurance distribution, credit-score checks, live portfolio/market tracking, friend-group IOUs, bank-login/Gmail scraping, cloud account required to start.
+
+### Members & workspaces — planned (Epic #33, not shipped)
+Full analysis: [COMPETITIVE_MEMBERS.md](COMPETITIVE_MEMBERS.md); invite/sync plan: [INVITES_PLAN.md](INVITES_PLAN.md). Khazanix is not a two-person app and never hardcodes relationships: today (M1) N members share one household on one device with owner/admin/member/viewer roles and private entries hidden outside their creator's view. Planned model: one **Workspace** abstraction (household/group/company type, same engine), one person in many workspaces, member profile exists before any login (placeholder, claimed on invite), relationship as optional free-text label that is display-only and never read by logic. Scope rules hold per workspace: Combined = shared only, private hidden everywhere, workspaces never mix.
+- **Now (local):** #34 relationship-free profiles + labels, #35 multiple workspaces + switching, #36 roles/capabilities matrix + audit log, #40 member lifecycle, #42 permission test plan.
+- **Next:** #37 invite/join per workspace (extends #23 M2–M3; blocked on D-1/D-3/D-5/D-6 + E2EE vs RLS, still open), #39 accountant read-only share (time-boxed).
+- **Later:** #38 company/team mode — submit/approve ≤2 levels, reimbursement status, project/cost-centre, CA export.
+- **Non-goals:** payroll, GST invoicing/filing, corporate cards, bank payouts, HRIS/SSO, custom-role builder, workflow engine, per-seat pricing.
 
 ## 4. Acceptance Criteria (Phase 1)
 - [x] Runs cleanly in Expo Go on both Android and iOS with zero custom native code.
