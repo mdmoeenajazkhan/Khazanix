@@ -554,6 +554,7 @@ export function buildSampleData(
       provider: 'HDFC ERGO',
       policy_number: 'MED-992814-FAM',
       notes: 'Cashless TPA desk: 1800-2700-700. Attach actual PDF from Settings or Vault.',
+      expiry_date: addDaysIsoDate(referenceDate, 27),
       is_sample: 1,
     },
     {
@@ -582,6 +583,7 @@ export function buildSampleData(
       provider: 'ICICI Prudential',
       policy_number: 'TERM-7731094',
       notes: 'Nominee updated. Sum assured details stored offline.',
+      expiry_date: addDaysIsoDate(referenceDate, 114),
       is_sample: 1,
     },
   ];

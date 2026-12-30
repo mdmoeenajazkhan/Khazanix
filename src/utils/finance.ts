@@ -827,6 +827,7 @@ export interface RenewalEditFields {
   provider: string | null;
   policy_number: string | null;
   notes: string | null;
+  reminders_enabled?: boolean;
   visibility: RecurringRenewal['visibility'];
 }
 
@@ -848,6 +849,7 @@ export function applyRenewalUpdate(
     provider: fields.provider?.trim() || null,
     policy_number: fields.policy_number?.trim() || null,
     notes: fields.notes?.trim() || null,
+    reminders_enabled: fields.reminders_enabled === false ? 0 : 1,
     visibility: fields.visibility,
     updated_at: updatedAt,
   };
@@ -868,6 +870,7 @@ export interface AttachmentEditFields {
   provider: string | null;
   policy_number: string | null;
   notes: string | null;
+  expiry_date?: string | null;
   visibility: Attachment['visibility'];
 }
 
@@ -889,6 +892,7 @@ export function applyAttachmentUpdate(
     provider: fields.provider?.trim() || null,
     policy_number: fields.policy_number?.trim() || null,
     notes: fields.notes?.trim() || null,
+    expiry_date: fields.expiry_date?.trim() || null,
     visibility: fields.visibility,
     updated_at: updatedAt,
   };

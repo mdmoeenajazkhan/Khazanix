@@ -28,6 +28,7 @@ import {
   type RecurringRenewal,
   type Transaction,
 } from '../types/domain';
+import { syncRenewalReminders } from '../services/reminderService';
 import { activeRecords } from '../utils/finance';
 import {
   activeMembers,
@@ -54,6 +55,7 @@ const DEFAULT_PREFS: DevicePreferences = {
   has_completed_onboarding: false,
   theme_preference: 'system',
   category_rules: [],
+  reminders_enabled: false,
 };
 
 interface AppDataContextValue {
@@ -198,6 +200,19 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     () => activeRecords(snapshot.attachments),
     [snapshot.attachments]
   );
+
+  // #19: keep local reminder schedules in sync with renewals + the
+  // device toggle. Add/edit/mark-paid/delete all refresh the snapshot,
+  // so this one effect covers every reschedule case.
+  useEffect(() => {
+    if (loading) return;
+    void syncRenewalReminders(
+      snapshot.recurring_renewals,
+      prefs.reminders_enabled,
+      household?.currency_symbol ?? '₹',
+      household?.currency_code ?? 'INR'
+    );
+  }, [loading, snapshot.recurring_renewals, prefs.reminders_enabled, household]);
 
   const hasSampleData = useMemo(
     () =>

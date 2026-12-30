@@ -1,6 +1,6 @@
 # What Khazanix Never Collects
 
-Plain-language privacy promise for Khazanix, the local-first household finance app. This page describes the current app (v0.2.0 + Unreleased M1 local members). If a future feature changes any line below, this page and the in-app copy must change in the same release.
+Plain-language privacy promise for Khazanix, the local-first household finance app. This page describes the current app (v0.2.0 + Unreleased M1 local members, capture/import and renewal reminders). If a future feature changes any line below, this page and the in-app copy must change in the same release.
 
 ## Never collected
 - **No account required.** Khazanix works fully offline on your device. There is no sign-up, email, or phone number to start.
@@ -19,6 +19,7 @@ Plain-language privacy promise for Khazanix, the local-first household finance a
 - A backup or CSV file you export and share yourself.
 - CSV files you pick for import are read on this device only; imported rows follow the same private/shared rules as manual entries.
 - A vault document you open/share through the system share sheet.
+- Renewal reminders, if you turn them on, are scheduled **on this phone only** — there is no push server and no notification token. Private renewals never show their name or amount in a reminder.
 - Nothing else in the current app. Future optional sync/invites (issues #23, `INVITES_PLAN.md` M2/M3) must be opt-in, keep local-only mode first-class, and update this page before release.
 
 ## Verify it yourself

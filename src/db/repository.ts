@@ -55,6 +55,7 @@ export interface CreateRenewalInput {
   provider?: string | null;
   policy_number?: string | null;
   notes?: string | null;
+  reminders_enabled?: boolean;
   created_by: MemberId;
   visibility?: Visibility;
 }
@@ -71,6 +72,7 @@ export interface UpdateRenewalInput {
   provider?: string | null;
   policy_number?: string | null;
   notes?: string | null;
+  reminders_enabled?: boolean;
   visibility?: Visibility;
 }
 
@@ -85,6 +87,7 @@ export interface CreateAttachmentInput {
   provider?: string | null;
   policy_number?: string | null;
   notes?: string | null;
+  expiry_date?: string | null;
   created_by: MemberId;
   visibility?: Visibility;
 }
@@ -101,6 +104,7 @@ export interface UpdateAttachmentInput {
   provider?: string | null;
   policy_number?: string | null;
   notes?: string | null;
+  expiry_date?: string | null;
   visibility?: Visibility;
 }
 

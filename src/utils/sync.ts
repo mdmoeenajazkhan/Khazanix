@@ -14,8 +14,8 @@ import {
 import { getCategoryDisplayName } from './finance';
 import { migrateLegacySnapshot } from './members';
 
-/** v2 = M1 member-UUID attribution. v1 backups ('me'/'spouse') still import. */
-export const BACKUP_SCHEMA_VERSION = 2;
+/** v3 = #19 reminders_enabled + vault expiry_date. v1/v2 backups still import (missing fields default on). */
+export const BACKUP_SCHEMA_VERSION = 3;
 
 export function nowIsoUtc(): string {
   return new Date().toISOString();
@@ -198,7 +198,7 @@ function isRecordWithSyncMeta(item: unknown): item is SyncMetadata {
 
 /**
  * Strictly validates a parsed JSON backup before importing. Accepts
- * schema v1 (legacy me/spouse, migrated on the way in) and v2 (M1).
+ * schema v1 (legacy me/spouse, migrated on the way in), v2 (M1) and v3 (#19).
  */
 export function validateBackupPayload(input: unknown): BackupPayload {
   if (!input || typeof input !== 'object') {

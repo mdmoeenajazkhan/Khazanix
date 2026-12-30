@@ -9,7 +9,7 @@ import { SettingsAvatarButton } from '../components/HeaderActions';
 import { Avatar } from '../components/ListRow';
 import { AppHeader, BottomSheet, Screen } from '../components/Screen';
 import { useToast } from '../components/Toast';
-import { Badge, Card, EmptyState } from '../components/UiPrimitives';
+import { Badge, Card, EmptyState, SectionHeader } from '../components/UiPrimitives';
 import { radius, spacing, typography, type ThemeColors } from '../constants/theme';
 import { useAppData } from '../context/AppDataContext';
 import { useTheme, useThemedStyles } from '../context/ThemeContext';
@@ -21,7 +21,9 @@ import {
 } from '../services/attachmentService';
 import type { Attachment, AttachmentType, LinkedEntityType, Visibility } from '../types/domain';
 import { showMessage } from '../utils/alerts';
-import { filterByScope, formatShortDate, isImageAttachment, searchVaultItems } from '../utils/finance';
+import { daysUntilDate, filterByScope, formatShortDate, isImageAttachment, searchVaultItems } from '../utils/finance';
+import { dateInputError } from '../utils/input';
+import { expiringVaultItems } from '../utils/reminders';
 
 const FILTER_TYPES: ('all' | AttachmentType)[] = ['all', 'policy', 'receipt', 'invoice', 'note'];
 
@@ -93,6 +95,7 @@ export function VaultScreen({
   const [provider, setProvider] = useState('');
   const [policyNumber, setPolicyNumber] = useState('');
   const [notes, setNotes] = useState('');
+  const [expiryDate, setExpiryDate] = useState('');
   const [visibility, setVisibility] = useState<Visibility>('shared');
   const [pickedFile, setPickedFile] = useState<PickedLocalAsset | null>(null);
   const [submitted, setSubmitted] = useState(false);
@@ -107,6 +110,7 @@ export function VaultScreen({
       filterType === 'all' ? attachments : attachments.filter((a) => a.attachment_type === filterType);
     return searchVaultItems(byType, query);
   }, [attachments, filterType, query]);
+  const expiring = useMemo(() => expiringVaultItems(attachments), [attachments]);
   const selectedLive = selected
     ? (attachments.find((a) => a.id === selected.id) ?? null)
     : null;
@@ -119,6 +123,7 @@ export function VaultScreen({
     setProvider('');
     setPolicyNumber('');
     setNotes('');
+    setExpiryDate('');
     setVisibility('shared');
     setPickedFile(null);
     setSubmitted(false);
@@ -148,7 +153,7 @@ export function VaultScreen({
 
   const handleSave = async () => {
     setSubmitted(true);
-    if (!title.trim()) return;
+    if (!title.trim() || (expiryDate.trim() && dateInputError(expiryDate.trim()))) return;
     try {
       await createAttachment({
         title: title.trim(),
@@ -161,6 +166,7 @@ export function VaultScreen({
         provider: provider.trim() || null,
         policy_number: policyNumber.trim() || null,
         notes: notes.trim() || null,
+        expiry_date: expiryDate.trim() || null,
         created_by: prefs.active_member_id,
         visibility,
       });
@@ -302,6 +308,32 @@ export function VaultScreen({
         />
       </View>
 
+      {expiring.length > 0 ? (
+        <Card style={styles.card}>
+          <SectionHeader title="Expiring soon" subtitle="Documents ending in the next 60 days" />
+          {expiring.map(({ attachment: item, daysUntilExpiry }) => (
+            <Pressable
+              key={item.id}
+              accessibilityRole="button"
+              accessibilityLabel={`Open ${item.title}, expires ${item.expiry_date ? formatShortDate(item.expiry_date) : ''}`}
+              onPress={() => setSelected(item)}
+              style={({ pressed }) => pressed && styles.pressed}
+            >
+              <Text style={styles.cardTitle}>{item.title}</Text>
+              <Text style={styles.metaText}>
+                {daysUntilExpiry < 0
+                  ? `Expired ${Math.abs(daysUntilExpiry)}d ago`
+                  : daysUntilExpiry === 0
+                    ? 'Expires today'
+                    : `Expires in ${daysUntilExpiry}d`}
+                {item.expiry_date ? ` · ${formatShortDate(item.expiry_date)}` : ''}
+                {getLinkedLabel(item) ? ` · ${getLinkedLabel(item)}` : ''}
+              </Text>
+            </Pressable>
+          ))}
+        </Card>
+      ) : null}
+
       {filtered.length === 0 ? (
         <EmptyState
           title={attachments.length === 0 ? 'Vault is empty' : 'Nothing matches'}
@@ -359,6 +391,12 @@ export function VaultScreen({
                   {[item.provider, item.policy_number ? `Ref: ${item.policy_number}` : null]
                     .filter(Boolean)
                     .join(' · ')}
+                </Text>
+              ) : null}
+              {item.expiry_date ? (
+                <Text style={styles.metaText}>
+                  Expires {formatShortDate(item.expiry_date)}
+                  {daysUntilDate(item.expiry_date) < 0 ? ' (expired)' : ''}
                 </Text>
               ) : null}
               {linkedLabel ? <Text style={styles.linkedText}>{linkedLabel}</Text> : null}
@@ -424,6 +462,12 @@ export function VaultScreen({
             ) : null}
             {selectedLive.policy_number ? (
               <Text style={styles.metaText}>Policy / Ref: {selectedLive.policy_number}</Text>
+            ) : null}
+            {selectedLive.expiry_date ? (
+              <Text style={styles.metaText}>
+                Expires: {formatShortDate(selectedLive.expiry_date)}
+                {daysUntilDate(selectedLive.expiry_date) < 0 ? ' (expired)' : ''}
+              </Text>
             ) : null}
             {selectedLive.file_name ? (
               <Text style={styles.metaText}>File: {selectedLive.file_name}</Text>
@@ -565,6 +609,17 @@ export function VaultScreen({
           onChangeText={setNotes}
           placeholder="Claim helpline, nominee details, warranty note..."
           multiline
+        />
+        <TextField
+          label="Expiry date (optional, YYYY-MM-DD)"
+          value={expiryDate}
+          onChangeText={setExpiryDate}
+          placeholder="e.g., 2027-01-14"
+          error={
+            submitted && expiryDate.trim() && dateInputError(expiryDate.trim())
+              ? 'Use a real date like 2027-01-14, or leave blank.'
+              : null
+          }
         />
         <Text style={styles.groupLabel}>Who can see this</Text>
         <SegmentedControl

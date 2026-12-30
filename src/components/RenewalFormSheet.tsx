@@ -55,6 +55,7 @@ export function RenewalFormSheet({
   const [policy, setPolicy] = useState(editing?.policy_number ?? '');
   const [notes, setNotes] = useState(editing?.notes ?? '');
   const [autoDebit, setAutoDebit] = useState(editing?.auto_debit === 1);
+  const [reminders, setReminders] = useState(editing?.reminders_enabled !== 0);
   const [visibility, setVisibility] = useState<Visibility>(editing?.visibility ?? 'shared');
   const [touched, setTouched] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -91,6 +92,7 @@ export function RenewalFormSheet({
         provider: provider.trim() || null,
         policy_number: policy.trim() || null,
         notes: notes.trim() || null,
+        reminders_enabled: reminders,
         visibility,
       };
       if (editing) {
@@ -202,6 +204,19 @@ export function RenewalFormSheet({
           trackColor={{ true: colors.primary }}
         />
       </View>
+      <View style={styles.switchRow}>
+        <Text style={styles.switchLabel}>Remind me before this is due</Text>
+        <Switch
+          value={reminders}
+          onValueChange={setReminders}
+          accessibilityLabel="Remind me before this renewal is due"
+          trackColor={{ true: colors.primary }}
+        />
+      </View>
+      <Text style={styles.reserveHint}>
+        Reminders are scheduled on this phone only (30, 7 and 1 day before). Turn them on in
+        Settings → Renewal reminders.
+      </Text>
       <Text style={styles.label}>Who can see this</Text>
       <SegmentedControl
         accessibilityLabel="Renewal visibility"

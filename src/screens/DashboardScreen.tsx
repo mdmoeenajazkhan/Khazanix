@@ -31,6 +31,7 @@ import {
   type PeriodKey,
 } from '../utils/finance';
 import { dateInputError } from '../utils/input';
+import { reserveHealth } from '../utils/reminders';
 import { Chip } from '../components/Chip';
 
 const PERIODS: { key: PeriodKey; label: string }[] = [
@@ -105,6 +106,7 @@ export function DashboardScreen({ onOpenSettings, onQuickAdd, onOpenLedgerCatego
     [transactions, scope]
   );
   const dueNext = useMemo(() => dueNextRenewals(renewals, scope, 60), [renewals, scope]);
+  const health = useMemo(() => reserveHealth(dueNext), [dueNext]);
   const recent = useMemo(() => recentTransactions(transactions, scope, 5), [transactions, scope]);
   const categoryMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
   const fmt = (value: number) => formatCurrency(value, currencySymbol, currencyCode);
@@ -350,6 +352,15 @@ export function DashboardScreen({ onOpenSettings, onQuickAdd, onOpenLedgerCatego
             : 'Nothing due in the next 60 days'
         }
       />
+      {health.behindCount > 0 ? (
+        <Card>
+          <Text style={styles.rowTitle}>Set aside {fmt(health.behindTotal)} more</Text>
+          <Text style={styles.rowMeta}>
+            {health.behindCount} renewal{health.behindCount === 1 ? ' is' : 's are'} due within
+            30 days with more than a month&apos;s set-aside still to find.
+          </Text>
+        </Card>
+      ) : null}
       {dueNext.length === 0 ? (
         <EmptyState
           title="Clear horizon"
