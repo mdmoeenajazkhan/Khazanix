@@ -11,6 +11,7 @@ import {
   type Household,
   type HouseholdMember,
   type RecurringRenewal,
+  type RecurringTemplate,
   type Transaction,
 } from '../types/domain';
 import { addDaysIsoDate } from '../utils/finance';
@@ -290,6 +291,7 @@ export function buildSampleData(
   recurring_renewals: RecurringRenewal[];
   attachments: Attachment[];
   category_budgets: CategoryBudget[];
+  recurring_templates: RecurringTemplate[];
 } {
   const ts = nowIsoUtc();
 
@@ -611,7 +613,13 @@ export function buildSampleData(
     },
   ];
 
-  return { accounts: buildSampleAccounts(ts, secondMemberId), transactions, recurring_renewals, attachments, category_budgets };
+  const recurring_templates: RecurringTemplate[] = [{
+    ...createSyncMetadata({ id: '70000000-0000-4000-8000-000000000001', updated_at: ts, created_by: BASE_IDS.memberOwner }),
+    account_id: BASE_IDS.accBank, category_id: BASE_IDS.catInvSip, type: 'expense', amount: 25000,
+    title: 'Monthly SIP', notes: null, tags: ['investing'], frequency: 'monthly',
+    next_due_date: addDaysIsoDate(referenceDate, 3), last_confirmed_at: null, is_sample: 1,
+  }];
+  return { accounts: buildSampleAccounts(ts, secondMemberId), transactions, recurring_renewals, attachments, category_budgets, recurring_templates };
 }
 
 /**

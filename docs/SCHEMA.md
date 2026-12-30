@@ -1,7 +1,7 @@
 # Database Schema — Khazanix
 
 This document is the source of truth for parity between:
-- **Local SQLite:** [`src/db/schema.ts`](../src/db/schema.ts) (`expo-sqlite`, version `4` — #18 category budgets; v3 was #19 reminder opt-out + vault expiry, v2 M1 N-member local model, v1 the fixed `me`/`spouse` schema)
+- **Local SQLite:** [`src/db/schema.ts`](../src/db/schema.ts) (`expo-sqlite`, version `5` — #20 tags/splits/recurring templates; v4 #18 category budgets; v3 was #19 reminder opt-out + vault expiry, v2 M1 N-member local model, v1 the fixed `me`/`spouse` schema)
 - **Cloud PostgreSQL + RLS Draft:** [`supabase/migrations/001_init.sql`](../supabase/migrations/001_init.sql)
 
 ## Shared Sync Metadata Columns (Required on Every Table)
@@ -41,8 +41,8 @@ Migration v2 rebuilds all 7 tables dropping the v1 `('me', 'spouse')` CHECKs,
 rewrites `created_by` `me` → owner member id / `spouse` → second member id,
 and maps role `partner` → `member` (D-4: the former fixed spouse is a normal
 member). Web `localStorage` snapshots and v1 JSON backups migrate the same
-way (`src/utils/members.ts`); backup `schema_version` is now `4` (#18 budgets), v1–v3 imports
-still accepted (older backups import with no budgets).
+way (`src/utils/members.ts`); backup `schema_version` is now `5` (#20), v1–v4 imports
+still accepted (older backups import with no budgets/templates and no tags/splits).
 
 ### 3. `accounts`
 Financial accounts used for transactions and renewals.
@@ -86,6 +86,8 @@ Income and expense ledger entries.
 - `notes` (`TEXT`, nullable)
 - `trip_tag` (`TEXT`, nullable — e.g., `'Goa Trip 2026'`)
 - `renewal_id` (`TEXT` / `uuid`, nullable FK → `recurring_renewals.id`)
+- `tags` (`TEXT` JSON array / `jsonb`, #20 schema v5 — normalised lowercase tags without `#`; a JSON column, not a join table, because tags are entry labels with no identity of their own and must travel inside the entry's backup row)
+- `split_lines` (`TEXT` JSON array / `jsonb`, #20 — `[{category_id, amount, note?}]` summing exactly to `amount`; parent `category_id` = first line; balances/metrics count the parent total once, category/budget aggregation uses the lines; CSV export writes one row per line with parent `amount` on the first line only and `split_amount` per line, and re-import regroups by entry id)
 - `is_sample` (`INTEGER` / `smallint`, NOT NULL, default `0`)
 
 ### 6. `recurring_renewals`
@@ -135,6 +137,16 @@ amount into this month only.
 - `is_sample` (`INTEGER` / `smallint`, NOT NULL, default `0`)
 - One active budget per (category, member-or-household), enforced in both repositories.
 
+### 9. `recurring_templates`
+Recurring entry templates (#20, schema v5): rent/SIP/salary drafts the
+user confirms — never posted silently. Confirm creates the transaction
+and advances `next_due_date` past today (weekly +7d, monthly with
+month-end clamp); skip advances without creating.
+- `account_id`, `category_id` (FKs), `type`, `amount`, `title`, `notes`
+- `tags` (JSON array, as transactions)
+- `frequency` (`CHECK IN ('weekly', 'monthly')`), `next_due_date`, `last_confirmed_at`
+- `is_sample` — sample SIP template ships with opt-in sample data
+
 ## Indexes
 - `(household_id, updated_at)` on all syncable domain tables for delta queries.
 - `(household_id, occurred_at DESC)` and `(trip_tag)` on `transactions`.
@@ -142,6 +154,7 @@ amount into this month only.
 - `(linked_entity_type, linked_entity_id)` on `attachments`.
 - `(household_id, status)` on `household_members`.
 - `(category_id, member_id)` on `category_budgets`.
+- `(household_id, next_due_date)` on `recurring_templates`.
 
 ## Note on Local Device Preferences
 Device-only flags (`last_used_account_id`, `active_member_id`, `biometric_lock_enabled`, `has_initialized_seed`, `has_completed_onboarding`, `theme_preference`) are stored in `expo-sqlite/kv-store` (not a synced domain table). `active_member_id` is who is holding this device, not an identity; legacy `active_member_key` (`me`/`spouse`) migrates on read.

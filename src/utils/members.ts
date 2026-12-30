@@ -221,6 +221,7 @@ const SNAPSHOT_TABLES = [
   'recurring_renewals',
   'attachments',
   'category_budgets',
+  'recurring_templates',
 ] as const;
 
 /**

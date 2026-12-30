@@ -12,6 +12,9 @@ import type {
   MemberId,
   MemberRole,
   RecurringRenewal,
+  RecurringTemplate,
+  SplitLine,
+  TemplateFrequency,
   RenewalFrequency,
   Transaction,
   TransactionType,
@@ -28,6 +31,8 @@ export interface CreateTransactionInput {
   notes?: string | null;
   trip_tag?: string | null;
   renewal_id?: string | null;
+  tags?: string[];
+  split_lines?: SplitLine[];
   created_by: MemberId;
   visibility?: Visibility;
 }
@@ -42,6 +47,8 @@ export interface UpdateTransactionInput {
   title: string;
   notes?: string | null;
   trip_tag?: string | null;
+  tags?: string[];
+  split_lines?: SplitLine[];
   visibility?: Visibility;
 }
 
@@ -137,6 +144,11 @@ export interface UpdateBudgetInput {
   actorId: MemberId;
 }
 
+export interface TemplateInput {
+  account_id: string; category_id: string; type: TransactionType; amount: number;
+  title: string; notes?: string | null; tags?: string[]; frequency: TemplateFrequency;
+  next_due_date: string; created_by: MemberId; visibility?: Visibility;
+}
 export interface MarkRenewalPaidOptions {
   renewalId: string;
   paidDate: string;
@@ -203,6 +215,14 @@ export interface KhazanixRepository {
   updateBudget(input: UpdateBudgetInput): Promise<CategoryBudget>;
   softDeleteBudget(id: string, actorId: MemberId): Promise<void>;
   restoreBudget(id: string, actorId: MemberId): Promise<void>;
+
+  createTemplate(input: TemplateInput): Promise<RecurringTemplate>;
+  updateTemplate(id: string, input: TemplateInput): Promise<RecurringTemplate>;
+  softDeleteTemplate(id: string, actorId: MemberId): Promise<void>;
+  restoreTemplate(id: string, actorId: MemberId): Promise<void>;
+  /** Confirm a due draft: creates the entry and advances next_due_date. Never silent. */
+  confirmTemplate(id: string, actorId: MemberId, todayIso: string): Promise<Transaction>;
+  skipTemplate(id: string, actorId: MemberId, todayIso: string): Promise<void>;
 
   loadSampleData(): Promise<void>;
   clearSampleData(): Promise<void>;

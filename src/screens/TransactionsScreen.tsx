@@ -9,6 +9,8 @@ import { TextField } from '../components/Fields';
 import { SettingsAvatarButton } from '../components/HeaderActions';
 import { Avatar, MoneyText } from '../components/ListRow';
 import { QuickAddModal } from '../components/QuickAddModal';
+import { RecurringSheet } from '../components/RecurringSheet';
+import { allTags, dueTemplates, isSplit, tagTotals } from '../utils/ledger';
 import { AppHeader, BottomSheet, Screen } from '../components/Screen';
 import { ScopeToggle } from '../components/ScopeToggle';
 import { useToast } from '../components/Toast';
@@ -23,6 +25,7 @@ import {
   formatCurrency,
   getCategoryDisplayName,
   groupTransactionsByDate,
+  todayIsoDate,
 } from '../utils/finance';
 
 /**
@@ -44,7 +47,7 @@ export function TransactionsScreen({
   onClearCategoryFilter: () => void;
 }) {
   const {
-    transactions, accounts, categories, scope, currencySymbol, currencyCode,
+    transactions, accounts, categories, scope, currencySymbol, currencyCode, templates,
     getMemberLabel, getMemberColor, deleteTransaction, restoreTransaction,
   } = useAppData();
   const { colors } = useTheme();
@@ -59,6 +62,8 @@ export function TransactionsScreen({
   const [detailTx, setDetailTx] = useState<Transaction | null>(null);
   const [menuTx, setMenuTx] = useState<Transaction | null>(null);
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
+  const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const [recurringOpen, setRecurringOpen] = useState(false);
 
   const accountMap = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
   const categoryMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
@@ -78,24 +83,29 @@ export function TransactionsScreen({
         tripTag: selectedTrip,
         categoryId: categoryFilter?.categoryId ?? null,
         accountId: selectedAccountId,
+        tag: selectedTag,
       }),
-    [scoped, categories, accounts, search, selectedType, selectedTrip, categoryFilter, selectedAccountId]
+    [scoped, categories, accounts, search, selectedType, selectedTrip, categoryFilter, selectedAccountId, selectedTag]
   );
   const groups = useMemo(() => groupTransactionsByDate(filtered), [filtered]);
   const filteredNet = useMemo(
     () => filtered.reduce((sum, tx) => sum + (tx.type === 'income' ? tx.amount : -tx.amount), 0),
     [filtered]
   );
+  const dueCount = dueTemplates(templates, scope, todayIsoDate()).length;
+  const tagTotalRows = tagTotals(scoped);
   const activeFilterCount =
     (selectedType !== 'all' ? 1 : 0) +
     (selectedTrip ? 1 : 0) +
     (selectedAccountId ? 1 : 0) +
-    (categoryFilter ? 1 : 0);
+    (categoryFilter ? 1 : 0) +
+    (selectedTag ? 1 : 0);
 
   const clearFilters = () => {
     setSelectedType('all');
     setSelectedTrip(null);
     setSelectedAccountId(null);
+    setSelectedTag(null);
     onClearCategoryFilter();
   };
 
@@ -128,7 +138,7 @@ export function TransactionsScreen({
             label="Search"
             value={search}
             onChangeText={setSearch}
-            placeholder="Title, category, account, trip..."
+            placeholder="Search title, category, account, #tag..."
           />
         </View>
         <Pressable
@@ -180,6 +190,14 @@ export function TransactionsScreen({
         <Text style={styles.summaryText}>Net {fmt(filteredNet)}</Text>
       </View>
 
+      <View style={styles.pillsRow}>
+        <Chip label={dueCount > 0 ? `Recurring · ${dueCount} due to confirm` : 'Recurring entries'}
+          selected={dueCount > 0} onPress={() => setRecurringOpen(true)} />
+        {tagTotalRows.slice(0, 4).map((x) => (
+          <Chip key={x.tag} label={`#${x.tag} ${fmt(-x.amount)}`} selected={selectedTag === x.tag}
+            onPress={() => setSelectedTag(selectedTag === x.tag ? null : x.tag)} />
+        ))}
+      </View>
       <SectionList
         sections={groups.map((g) => ({ title: g.label, net: g.net, data: g.transactions }))}
         keyExtractor={(item) => item.id}
@@ -225,7 +243,7 @@ export function TransactionsScreen({
                 <Text style={styles.rowTitle} numberOfLines={1}>{item.title}</Text>
                 <Text style={styles.rowMeta} numberOfLines={1}>
                   {getCategoryDisplayName(item.category_id, categoryMap)} · {acc?.name ?? 'Account'}
-                  {item.trip_tag ? ` · #${item.trip_tag}` : ''}
+                  {item.trip_tag ? ` · #${item.trip_tag}` : ''}{(item.tags ?? []).map((x) => ` · #${x}`).join('')}{isSplit(item) ? ' · Split' : ''}
                 </Text>
               </View>
               {item.visibility === 'private' ? (
@@ -283,6 +301,18 @@ export function TransactionsScreen({
             </View>
           </>
         ) : null}
+        {allTags(transactions, scope).length > 0 ? (
+          <>
+            <Text style={styles.groupLabel}>Tags</Text>
+            <View style={styles.pillsRow}>
+              <Chip label="All tags" selected={!selectedTag} onPress={() => setSelectedTag(null)} />
+              {allTags(transactions, scope).map((tag) => (
+                <Chip key={tag} label={`#${tag}`} selected={selectedTag === tag}
+                  onPress={() => setSelectedTag(selectedTag === tag ? null : tag)} />
+              ))}
+            </View>
+          </>
+        ) : null}
         {activeFilterCount > 0 ? (
           <Button label="Clear all filters" variant="ghost" onPress={clearFilters} />
         ) : null}
@@ -308,6 +338,7 @@ export function TransactionsScreen({
         ) : null}
       </BottomSheet>
 
+      <RecurringSheet visible={recurringOpen} onClose={() => setRecurringOpen(false)} />
       <TransactionDetailSheet transaction={detailTx} onClose={() => setDetailTx(null)} />
       <QuickAddModal
         visible={Boolean(editingTx)}

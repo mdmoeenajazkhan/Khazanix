@@ -8,6 +8,7 @@ import type {
   CreateRenewalInput,
   CreateTransactionInput,
   MarkRenewalPaidOptions,
+  TemplateInput,
   UpdateAttachmentInput,
   UpdateBudgetInput,
   UpdateRenewalInput,
@@ -29,6 +30,7 @@ import {
   type MemberId,
   type MemberRole,
   type RecurringRenewal,
+  type RecurringTemplate,
   type Transaction,
 } from '../types/domain';
 import { syncRenewalReminders } from '../services/reminderService';
@@ -49,6 +51,7 @@ const EMPTY_SNAPSHOT: DatabaseSnapshot = {
   recurring_renewals: [],
   attachments: [],
   category_budgets: [],
+  recurring_templates: [],
 };
 
 const DEFAULT_PREFS: DevicePreferences = {
@@ -80,6 +83,7 @@ interface AppDataContextValue {
   renewals: RecurringRenewal[];
   attachments: Attachment[];
   budgets: CategoryBudget[];
+  templates: RecurringTemplate[];
   prefs: DevicePreferences;
   scope: FilterScope;
   setScope: (scope: FilterScope) => void;
@@ -117,6 +121,12 @@ interface AppDataContextValue {
   updateBudget: (input: UpdateBudgetInput) => Promise<void>;
   deleteBudget: (id: string) => Promise<void>;
   restoreBudget: (id: string) => Promise<void>;
+  createTemplate: (input: TemplateInput) => Promise<RecurringTemplate>;
+  updateTemplate: (id: string, input: TemplateInput) => Promise<void>;
+  deleteTemplate: (id: string) => Promise<void>;
+  restoreTemplate: (id: string) => Promise<void>;
+  confirmTemplate: (id: string) => Promise<Transaction>;
+  skipTemplate: (id: string) => Promise<void>;
   loadSampleData: () => Promise<void>;
   clearSampleData: () => Promise<void>;
   importBackup: (payload: BackupPayload) => Promise<{ mergedCount: number }>;
@@ -214,6 +224,10 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     () => activeRecords(snapshot.category_budgets ?? []),
     [snapshot.category_budgets]
   );
+  const templates = useMemo(
+    () => activeRecords(snapshot.recurring_templates ?? []),
+    [snapshot.recurring_templates]
+  );
 
   // #19: keep local reminder schedules in sync with renewals + the
   // device toggle. Add/edit/mark-paid/delete all refresh the snapshot,
@@ -234,8 +248,9 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       transactions.some((t) => t.is_sample === 1) ||
       renewals.some((r) => r.is_sample === 1) ||
       attachments.some((a) => a.is_sample === 1) ||
-      budgets.some((b) => b.is_sample === 1),
-    [accounts, transactions, renewals, attachments, budgets]
+      budgets.some((b) => b.is_sample === 1) ||
+      templates.some((x) => x.is_sample === 1),
+    [accounts, transactions, renewals, attachments, budgets, templates]
   );
 
   const getMemberLabel = useCallback(
@@ -271,6 +286,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       renewals,
       attachments,
       budgets,
+      templates,
       prefs,
       scope,
       setScope,
@@ -408,6 +424,20 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         await repository.restoreBudget(id, activeMember?.id ?? prefs.active_member_id);
         await refresh();
       },
+      createTemplate: async (input) => { const x = await repository.createTemplate(input); await refresh(); return x; },
+      updateTemplate: async (id, input) => { await repository.updateTemplate(id, input); await refresh(); },
+      deleteTemplate: async (id) => { await repository.softDeleteTemplate(id, activeMember?.id ?? prefs.active_member_id); await refresh(); },
+      restoreTemplate: async (id) => { await repository.restoreTemplate(id, activeMember?.id ?? prefs.active_member_id); await refresh(); },
+      confirmTemplate: async (id) => {
+        const { todayIsoDate } = await import('../utils/finance');
+        const tx = await repository.confirmTemplate(id, activeMember?.id ?? prefs.active_member_id, todayIsoDate());
+        await refresh(); return tx;
+      },
+      skipTemplate: async (id) => {
+        const { todayIsoDate } = await import('../utils/finance');
+        await repository.skipTemplate(id, activeMember?.id ?? prefs.active_member_id, todayIsoDate());
+        await refresh();
+      },
       loadSampleData: async () => {
         await repository.loadSampleData();
         await refresh();
@@ -435,6 +465,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       renewals,
       attachments,
       budgets,
+      templates,
       prefs,
       scope,
       getMemberLabel,

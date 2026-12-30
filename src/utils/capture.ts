@@ -1,4 +1,5 @@
-import type { Category, Transaction, TransactionType } from '../types/domain';
+import type { Category, SplitLine, Transaction, TransactionType } from '../types/domain';
+import { normalizeTags } from './ledger';
 
 /**
  * Capture assist + CSV import (#17). Everything here is pure and on-device:
@@ -237,6 +238,8 @@ export interface ImportCandidate {
   account_name: string | null;
   duplicate: boolean;
   include: boolean;
+  tags: string[];
+  split_lines: SplitLine[];
 }
 
 export interface ImportParseResult {
@@ -386,6 +389,10 @@ export function parseImportCsv(
     category: headers.indexOf('category'),
     subcategory: headers.indexOf('subcategory'),
     account: columnIndex(headers, 'account'),
+    tags: headers.indexOf('tags'),
+    splitCategory: headers.indexOf('splitcategory'),
+    splitAmount: headers.indexOf('splitamount'),
+    id: headers.indexOf('id'),
   };
   const source: ImportSource =
     headers.includes('incomeexpense') || (idx.category >= 0 && headers.includes('note'))
@@ -429,10 +436,13 @@ export function parseImportCsv(
         if (idx.type < 0 && source === 'generic' && parsed > 0) type = 'income';
       }
     }
-    if (!type || !amount || amount <= 0) {
+    const splitAmt = idx.splitAmount >= 0 ? parseImportAmount(cell(idx.splitAmount)) : null;
+    if ((!type || !amount || amount <= 0) && !(splitAmt && splitAmt > 0)) {
       failed++;
       continue;
     }
+    if (!type) type = 'expense';
+    if (!amount || amount <= 0) amount = splitAmt ?? 0;
     const categoryName = cell(idx.subcategory) || cell(idx.category) || null;
     const title =
       cleanTitle(cell(idx.description)) ||
@@ -452,7 +462,35 @@ export function parseImportCsv(
       account_name: cell(idx.account) || null,
       duplicate: false,
       include: true,
-    });
+      tags: normalizeTags(cell(idx.tags)),
+      split_lines: [],
+      // internal grouping fields stripped below
+      ...({ _group: cell(idx.id), _splitCategory: cell(idx.splitCategory), _splitAmount: splitAmt } as object),
+    } as ImportCandidate);
   }
-  return { source, rows, failed };
+  // #20: regroup Khazanix's own split export (one row per line, same id,
+  // parent amount on first line only) back into one split entry.
+  const grouped: ImportCandidate[] = [];
+  for (const row of rows) {
+    const extra = row as ImportCandidate & { _group?: string; _splitCategory?: string; _splitAmount?: number | null };
+    const { _group, _splitCategory, _splitAmount, ...clean } = extra;
+    if (_splitCategory && _splitAmount && _splitAmount > 0) {
+      const cat = matchCategoryByName(_splitCategory, categories, clean.type);
+      const line: SplitLine = { category_id: cat?.id ?? clean.category_id ?? '', amount: Math.abs(_splitAmount) };
+      const prev = grouped[grouped.length - 1];
+      if (prev && _group && (prev as { _g?: string })._g === _group) {
+        prev.split_lines = [...prev.split_lines, line];
+        continue;
+      }
+      grouped.push({ ...clean, split_lines: [line], ...({ _g: _group } as object) } as ImportCandidate);
+    } else {
+      grouped.push(clean as ImportCandidate);
+    }
+  }
+  for (const row of grouped) {
+    delete (row as { _g?: string })._g;
+    if (row.split_lines.length < 2) row.split_lines = [];
+    else row.category_id = row.split_lines[0].category_id || row.category_id;
+  }
+  return { source, rows: grouped, failed };
 }

@@ -18,6 +18,7 @@ import {
 } from '../utils/finance';
 import { dateInputError, formatAmountInput, parseAmountInput } from '../utils/input';
 import { applyCategoryRule, learnCategoryRule, parseBankMessage } from '../utils/capture';
+import { allTags, normalizeTags, splitError } from '../utils/ledger';
 import { Button } from './Button';
 import { Chip, SegmentedControl } from './Chip';
 import { AmountField, DateField, TextField } from './Fields';
@@ -74,12 +75,17 @@ function QuickAddForm({ onClose, editing }: { onClose: () => void; editing: Tran
   const [occurredAt, setOccurredAt] = useState(editing?.occurred_at ?? todayIsoDate());
   const [tripTag, setTripTag] = useState(editing?.trip_tag ?? '');
   const [notes, setNotes] = useState(editing?.notes ?? '');
+  const [tagsText, setTagsText] = useState((editing?.tags ?? []).join(' '));
+  const [splitOn, setSplitOn] = useState((editing?.split_lines?.length ?? 0) >= 2);
+  const [splitLines, setSplitLines] = useState<{ category_id: string; amount: string }[]>(
+    (editing?.split_lines ?? []).map((l) => ({ category_id: l.category_id, amount: formatAmountInput(String(l.amount)) }))
+  );
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState('');
   const [pasteHint, setPasteHint] = useState<string | null>(null);
   const [fromPaste, setFromPaste] = useState(false);
   const [moreOpen, setMoreOpen] = useState(
-    Boolean(editing && (editing.trip_tag || editing.notes || editing.occurred_at !== todayIsoDate()))
+    Boolean(editing && (editing.trip_tag || editing.notes || (editing.tags?.length ?? 0) > 0 || (editing.split_lines?.length ?? 0) >= 2 || editing.occurred_at !== todayIsoDate()))
   );
   const [saving, setSaving] = useState(false);
   const [submitted, setSubmitted] = useState(false);
@@ -197,21 +203,28 @@ function QuickAddForm({ onClose, editing }: { onClose: () => void; editing: Tran
     );
   };
 
+  const parsedSplit = splitOn
+    ? splitLines.map((l) => ({ category_id: l.category_id, amount: parseAmountInput(l.amount) }))
+    : [];
+  const splitErr = splitOn ? splitError(parsedAmount, parsedSplit) : null;
+  const tagSuggestions = allTags(transactions, memberId).filter((x) => !normalizeTags(tagsText).includes(x)).slice(0, 6);
   const handleSave = async () => {
     setSubmitted(true);
-    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || !accountId || !categoryId || dateInputError(occurredAt)) {
-      if (dateInputError(occurredAt)) setMoreOpen(true);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || !accountId || (!splitOn && !categoryId) || dateInputError(occurredAt) || splitErr) {
+      if (dateInputError(occurredAt) || splitErr) setMoreOpen(true);
       return;
     }
-    const finalTitle = resolveTransactionTitle(title, selectedCategory?.name ?? 'Entry');
+    const effectiveCategoryId = splitOn ? parsedSplit[0].category_id : categoryId;
+    const finalTitle = resolveTransactionTitle(title, categoryMap.get(effectiveCategoryId)?.name ?? selectedCategory?.name ?? 'Entry');
     try {
       setSaving(true);
       if (editing) {
         const original = editing;
         await updateTransaction({
-          id: editing.id, account_id: accountId, category_id: categoryId, type,
+          id: editing.id, account_id: accountId, category_id: effectiveCategoryId, type,
           amount: parsedAmount, occurred_at: occurredAt.trim(), title: finalTitle,
           notes: notes.trim() || null, trip_tag: tripTag.trim() || null, visibility,
+          tags: normalizeTags(tagsText), split_lines: parsedSplit,
         });
         onClose();
         showToast({
@@ -226,13 +239,13 @@ function QuickAddForm({ onClose, editing }: { onClose: () => void; editing: Tran
       } else {
         const created = await createTransaction({
           title: finalTitle, amount: parsedAmount, type, account_id: accountId,
-          category_id: categoryId, occurred_at: occurredAt.trim(),
+          category_id: effectiveCategoryId, occurred_at: occurredAt.trim(),
           trip_tag: tripTag.trim() || null, notes: notes.trim() || null,
-          created_by: memberId, visibility,
+          created_by: memberId, visibility, tags: normalizeTags(tagsText), split_lines: parsedSplit,
         });
         if (fromPaste) {
           await updatePreferences({
-            category_rules: learnCategoryRule(prefs.category_rules ?? [], finalTitle, categoryId),
+            category_rules: learnCategoryRule(prefs.category_rules ?? [], finalTitle, effectiveCategoryId),
           });
         }
         onClose();
@@ -421,7 +434,57 @@ function QuickAddForm({ onClose, editing }: { onClose: () => void; editing: Tran
             </View>
           ) : null}
           <TextField label="Notes (optional)" value={notes} onChangeText={setNotes}
-            placeholder="Invoice ref, split details, or reminder..." multiline />
+            placeholder="Invoice ref or reminder..." multiline />
+          <TextField label="Tags (optional)" value={tagsText} onChangeText={setTagsText}
+            placeholder="e.g., family health" autoCapitalize="none"
+            hint="Separate tags with spaces. Search #family later." />
+          {tagSuggestions.length > 0 ? (
+            <View style={styles.chipsWrap}>
+              {tagSuggestions.map((tag) => (
+                <Chip key={tag} label={`#${tag}`} onPress={() => setTagsText(`${tagsText} ${tag}`.trim())} />
+              ))}
+            </View>
+          ) : null}
+          <Pressable accessibilityRole="button" accessibilityLabel="Split across categories"
+            accessibilityState={{ expanded: splitOn }}
+            onPress={() => {
+              const next = !splitOn; setSplitOn(next);
+              if (next && splitLines.length < 2) {
+                setSplitLines([
+                  { category_id: categoryId, amount: amount },
+                  { category_id: '', amount: '' },
+                ]);
+              }
+            }}
+            style={({ pressed }) => [styles.moreToggle, pressed && styles.pressed]}>
+            <Text style={styles.moreLabel}>Split across categories</Text>
+            <Ionicons name={splitOn ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textSecondary} />
+          </Pressable>
+          {splitOn ? (
+            <>
+              <Text style={styles.selectedHint}>Lines must add up to the total amount. Balances count the total once.</Text>
+              {splitLines.map((line, i) => (
+                <View key={i}>
+                  <AmountField label={`Line ${i + 1} amount`} value={line.amount}
+                    currencySymbol={currencySymbol}
+                    onChangeText={(v) => setSplitLines(splitLines.map((l, j) => j === i ? { ...l, amount: v } : l))} />
+                  <View style={styles.chipsWrap}>
+                    {categories.filter((c) => c.kind === type).map((c) => (
+                      <Chip key={c.id} label={c.name} selected={line.category_id === c.id}
+                        onPress={() => setSplitLines(splitLines.map((l, j) => j === i ? { ...l, category_id: c.id } : l))} />
+                    ))}
+                  </View>
+                  {splitLines.length > 2 ? (
+                    <Button label="Remove line" variant="ghost"
+                      onPress={() => setSplitLines(splitLines.filter((_, j) => j !== i))} />
+                  ) : null}
+                </View>
+              ))}
+              <Button label="Add split line" variant="secondary"
+                onPress={() => setSplitLines([...splitLines, { category_id: '', amount: '' }])} />
+              {submitted && splitErr ? <Text style={styles.error}>{splitErr}</Text> : null}
+            </>
+          ) : null}
         </>
       ) : null}
     </BottomSheet>

@@ -127,6 +127,8 @@ function ImportForm({ onClose }: { onClose: () => void }) {
           notes: row.account_name ? `Imported from ${SOURCE_LABELS[source ?? 'generic']} (account: ${row.account_name})` : `Imported from ${SOURCE_LABELS[source ?? 'generic']}`,
           created_by: activeMember.id,
           visibility,
+          tags: row.tags ?? [],
+          split_lines: row.split_lines ?? [],
         }))
       );
       // Learn rules only from categories the user deliberately changed.
