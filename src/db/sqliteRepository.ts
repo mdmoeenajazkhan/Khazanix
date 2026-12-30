@@ -224,8 +224,8 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
         await txn.runAsync(
           `INSERT OR IGNORE INTO household_members (
             id, household_id, created_by, updated_at, is_deleted, visibility,
-            display_name, role, status, color, joined_at, auth_user_id
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            display_name, member_label, is_placeholder, role, status, color, joined_at, auth_user_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             m.id,
             m.household_id,
@@ -234,6 +234,8 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
             m.is_deleted,
             m.visibility,
             m.display_name,
+            m.member_label ?? '',
+            m.is_placeholder ?? (m.role === 'owner' ? 0 : 1),
             m.role,
             m.status,
             m.color,
@@ -417,15 +419,19 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
     name: string;
     role: Exclude<MemberRole, 'owner'>;
     actorId: MemberId;
+    member_label?: string;
+    is_placeholder?: 0 | 1;
   }): Promise<HouseholdMember> {
     const db = await this.getDb();
     const members = await this.getMembers(db);
-    const error = addMemberError(members, input.actorId, input.name, input.role);
+    const error = addMemberError(members, input.actorId, input.name, input.role, input.member_label ?? '');
     if (error) throw new Error(error);
     const ts = nowIsoUtc();
     const member: HouseholdMember = {
       ...createSyncMetadata({ id: generateId(), created_by: input.actorId, updated_at: ts }),
       display_name: input.name.trim(),
+      member_label: input.member_label?.trim() ?? '',
+      is_placeholder: input.is_placeholder ?? 1,
       role: input.role,
       status: 'active',
       color: nextMemberColor(members),
@@ -435,11 +441,11 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
     await db.runAsync(
       `INSERT INTO household_members (
         id, household_id, created_by, updated_at, is_deleted, visibility,
-        display_name, role, status, color, joined_at, auth_user_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        display_name, member_label, is_placeholder, role, status, color, joined_at, auth_user_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         member.id, member.household_id, member.created_by, member.updated_at,
-        member.is_deleted, member.visibility, member.display_name, member.role,
+        member.is_deleted, member.visibility, member.display_name, member.member_label, member.is_placeholder, member.role,
         member.status, member.color, member.joined_at, member.auth_user_id,
       ]
     );
@@ -451,6 +457,8 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
     actorId: MemberId;
     display_name?: string;
     role?: MemberRole;
+    member_label?: string;
+    is_placeholder?: 0 | 1;
   }): Promise<HouseholdMember> {
     const db = await this.getDb();
     const members = await this.getMembers(db);
@@ -461,6 +469,9 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
     const updated: HouseholdMember = {
       ...member,
       display_name: input.display_name?.trim() ?? member.display_name,
+      member_label: input.member_label?.trim() ?? member.member_label ?? '',
+      is_placeholder:
+        member.role === 'owner' ? 0 : (input.is_placeholder ?? member.is_placeholder ?? 1),
       role: input.role ?? member.role,
       updated_at: nowIsoUtc(),
     };
@@ -469,8 +480,11 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
     );
     if (invariant) throw new Error(invariant);
     await db.runAsync(
-      'UPDATE household_members SET display_name = ?, role = ?, updated_at = ? WHERE id = ?',
-      [updated.display_name, updated.role, updated.updated_at, updated.id]
+      'UPDATE household_members SET display_name = ?, member_label = ?, is_placeholder = ?, role = ?, updated_at = ? WHERE id = ?',
+      [
+        updated.display_name, updated.member_label, updated.is_placeholder,
+        updated.role, updated.updated_at, updated.id,
+      ]
     );
     return updated;
   }
@@ -1283,12 +1297,12 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
       await db.runAsync(
         `INSERT INTO household_members (
           id, household_id, created_by, updated_at, is_deleted, visibility,
-          display_name, role, status, color, joined_at, auth_user_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          display_name, member_label, is_placeholder, role, status, color, joined_at, auth_user_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET is_deleted = 0, status = 'active'`,
         [
           second.id, second.household_id, second.created_by, second.updated_at,
-          second.is_deleted, second.visibility, second.display_name, second.role,
+          second.is_deleted, second.visibility, second.display_name, second.member_label, second.is_placeholder, second.role,
           second.status, second.color, second.joined_at, second.auth_user_id,
         ]
       );
@@ -1541,11 +1555,11 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
         await txn.runAsync(
           `INSERT OR REPLACE INTO household_members (
             id, household_id, created_by, updated_at, is_deleted, visibility,
-            display_name, role, status, color, joined_at, auth_user_id
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            display_name, member_label, is_placeholder, role, status, color, joined_at, auth_user_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             m.id, m.household_id, m.created_by, m.updated_at, m.is_deleted, m.visibility,
-            m.display_name, m.role, m.status, m.color, m.joined_at, m.auth_user_id,
+            m.display_name, m.member_label ?? '', m.is_placeholder ?? (m.role === 'owner' ? 0 : 1), m.role, m.status, m.color, m.joined_at, m.auth_user_id,
           ]
         );
         mergedCount += 1;

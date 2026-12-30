@@ -15,9 +15,14 @@ import { Avatar } from './ListRow';
 export function ScopeToggle() {
   const { scope, setScope, members } = useAppData();
   const styles = useThemedStyles(createStyles);
-  const options: { key: FilterScope; label: string; color?: string }[] = [
+  const options: { key: FilterScope; label: string; color?: string; hint?: string }[] = [
     { key: 'combined', label: 'Combined' },
-    ...members.map((m) => ({ key: m.id as FilterScope, label: m.display_name, color: m.color })),
+    ...members.map((m) => ({
+      key: m.id as FilterScope,
+      label: m.display_name,
+      color: m.color,
+      hint: m.member_label?.trim() ? `${m.display_name}, ${m.member_label.trim()}` : m.display_name,
+    })),
   ];
   return (
     <ScrollView
@@ -33,7 +38,7 @@ export function ScopeToggle() {
           <Pressable
             key={opt.key}
             accessibilityRole="tab"
-            accessibilityLabel={opt.key === 'combined' ? 'Combined household' : opt.label}
+            accessibilityLabel={opt.key === 'combined' ? 'Combined household' : (opt.hint ?? opt.label)}
             accessibilityState={{ selected: active }}
             onPress={() => setScope(opt.key)}
             style={({ pressed }) => [

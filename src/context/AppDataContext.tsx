@@ -112,8 +112,15 @@ interface AppDataContextValue {
   hasSampleData: boolean;
   refresh: () => Promise<void>;
   updateHousehold: (patch: { name?: string; currency_code?: string; currency_symbol?: string }) => Promise<void>;
-  addMember: (name: string, role: Exclude<MemberRole, 'owner'>) => Promise<HouseholdMember>;
-  updateMember: (id: MemberId, patch: { display_name?: string; role?: MemberRole }) => Promise<void>;
+  addMember: (
+    name: string,
+    role: Exclude<MemberRole, 'owner'>,
+    options?: { member_label?: string; is_placeholder?: 0 | 1 }
+  ) => Promise<HouseholdMember>;
+  updateMember: (
+    id: MemberId,
+    patch: { display_name?: string; role?: MemberRole; member_label?: string; is_placeholder?: 0 | 1 }
+  ) => Promise<void>;
   removeMember: (id: MemberId) => Promise<void>;
   updateMemberName: (memberId: MemberId, displayName: string) => Promise<void>;
   updatePreferences: (patch: Partial<DevicePreferences>) => Promise<void>;
@@ -343,10 +350,12 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         await repository.updateHousehold(patch);
         await refresh();
       },
-      addMember: async (name, role) => {
+      addMember: async (name, role, options) => {
         const member = await repository.addMember({
           name,
           role,
+          member_label: options?.member_label,
+          is_placeholder: options?.is_placeholder,
           actorId: activeMember?.id ?? prefs.active_member_id,
         });
         await refresh();

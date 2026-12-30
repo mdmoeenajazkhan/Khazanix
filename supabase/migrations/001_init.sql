@@ -1,5 +1,5 @@
 -- Khazanix Supabase Schema Draft (Phase 2/3 Cloud Sync Migration)
--- Mirrors the local-first expo-sqlite schema in src/db/migrations.ts and docs/SCHEMA.md.
+-- Mirrors the local-first expo-sqlite schema in src/db/schema.ts (v7, #34) and docs/SCHEMA.md.
 -- Apply via Supabase CLI (`supabase db push`) when enabling cloud sync.
 -- IMPORTANT: Never bypass Row-Level Security (RLS) from client apps.
 
@@ -10,7 +10,7 @@ create extension if not exists "pgcrypto";
 create table if not exists public.households (
   id uuid primary key default gen_random_uuid(),
   household_id uuid not null,
-  created_by text not null check (created_by in ('me', 'spouse')) default 'me',
+  created_by uuid not null, -- household_members.id (member UUID, ADR-002)
   updated_at timestamptz not null default now(),
   is_deleted smallint not null default 0 check (is_deleted in (0, 1)),
   visibility text not null default 'shared' check (visibility in ('shared', 'private')),
@@ -23,21 +23,28 @@ create table if not exists public.households (
 create table if not exists public.household_members (
   id uuid primary key default gen_random_uuid(),
   household_id uuid not null references public.households(id) on delete cascade,
-  created_by text not null check (created_by in ('me', 'spouse')) default 'me',
+  created_by uuid not null, -- household_members.id (member UUID, ADR-002)
   updated_at timestamptz not null default now(),
   is_deleted smallint not null default 0 check (is_deleted in (0, 1)),
   visibility text not null default 'shared' check (visibility in ('shared', 'private')),
-  member_key text not null check (member_key in ('me', 'spouse')),
   display_name text not null,
-  role text not null check (role in ('owner', 'partner')) default 'partner',
-  auth_user_id uuid references auth.users(id) on delete set null,
-  unique (household_id, member_key)
+  -- #34: optional free-text label (e.g. Amma, Flatmate, Accounts).
+  -- Display only: no RLS policy or logic may read it.
+  member_label text not null default '',
+  -- #34: 1 = placeholder member (in the ledger, no login/device yet;
+  -- auth_user_id is null until claimed on invite accept, #37).
+  is_placeholder smallint not null default 1 check (is_placeholder in (0, 1)),
+  role text not null check (role in ('owner', 'admin', 'member', 'viewer')) default 'member',
+  status text not null default 'active' check (status in ('active', 'removed')),
+  color text not null default '#0F766E',
+  joined_at timestamptz not null default now(),
+  auth_user_id uuid references auth.users(id) on delete set null
 );
 
 create table if not exists public.accounts (
   id uuid primary key default gen_random_uuid(),
   household_id uuid not null references public.households(id) on delete cascade,
-  created_by text not null check (created_by in ('me', 'spouse')) default 'me',
+  created_by uuid not null, -- household_members.id (member UUID, ADR-002)
   updated_at timestamptz not null default now(),
   is_deleted smallint not null default 0 check (is_deleted in (0, 1)),
   visibility text not null default 'shared' check (visibility in ('shared', 'private')),
@@ -52,7 +59,7 @@ create table if not exists public.accounts (
 create table if not exists public.categories (
   id uuid primary key default gen_random_uuid(),
   household_id uuid not null references public.households(id) on delete cascade,
-  created_by text not null check (created_by in ('me', 'spouse')) default 'me',
+  created_by uuid not null, -- household_members.id (member UUID, ADR-002)
   updated_at timestamptz not null default now(),
   is_deleted smallint not null default 0 check (is_deleted in (0, 1)),
   visibility text not null default 'shared' check (visibility in ('shared', 'private')),
@@ -67,7 +74,7 @@ create table if not exists public.categories (
 create table if not exists public.transactions (
   id uuid primary key default gen_random_uuid(),
   household_id uuid not null references public.households(id) on delete cascade,
-  created_by text not null check (created_by in ('me', 'spouse')) default 'me',
+  created_by uuid not null, -- household_members.id (member UUID, ADR-002)
   updated_at timestamptz not null default now(),
   is_deleted smallint not null default 0 check (is_deleted in (0, 1)),
   visibility text not null default 'shared' check (visibility in ('shared', 'private')),
@@ -88,7 +95,7 @@ create table if not exists public.transactions (
 create table if not exists public.recurring_renewals (
   id uuid primary key default gen_random_uuid(),
   household_id uuid not null references public.households(id) on delete cascade,
-  created_by text not null check (created_by in ('me', 'spouse')) default 'me',
+  created_by uuid not null, -- household_members.id (member UUID, ADR-002)
   updated_at timestamptz not null default now(),
   is_deleted smallint not null default 0 check (is_deleted in (0, 1)),
   visibility text not null default 'shared' check (visibility in ('shared', 'private')),
@@ -114,7 +121,7 @@ alter table public.transactions
 create table if not exists public.attachments (
   id uuid primary key default gen_random_uuid(),
   household_id uuid not null references public.households(id) on delete cascade,
-  created_by text not null check (created_by in ('me', 'spouse')) default 'me',
+  created_by uuid not null, -- household_members.id (member UUID, ADR-002)
   updated_at timestamptz not null default now(),
   is_deleted smallint not null default 0 check (is_deleted in (0, 1)),
   visibility text not null default 'shared' check (visibility in ('shared', 'private')),
@@ -147,7 +154,7 @@ create index if not exists idx_attachments_household_updated on public.attachmen
 create table if not exists public.category_budgets (
   id uuid primary key default gen_random_uuid(),
   household_id uuid not null references public.households(id) on delete cascade,
-  created_by text not null check (created_by in ('me', 'spouse')) default 'me',
+  created_by uuid not null, -- household_members.id (member UUID, ADR-002)
   updated_at timestamptz not null default now(),
   is_deleted smallint not null default 0 check (is_deleted in (0, 1)),
   visibility text not null default 'shared' check (visibility in ('shared', 'private')),
@@ -164,7 +171,7 @@ create index if not exists idx_budgets_category_member on public.category_budget
 create table if not exists public.recurring_templates (
   id uuid primary key default gen_random_uuid(),
   household_id uuid not null references public.households(id) on delete cascade,
-  created_by text not null check (created_by in ('me', 'spouse')) default 'me',
+  created_by uuid not null, -- household_members.id (member UUID, ADR-002)
   updated_at timestamptz not null default now(),
   is_deleted smallint not null default 0 check (is_deleted in (0, 1)),
   visibility text not null default 'shared' check (visibility in ('shared', 'private')),
@@ -186,7 +193,7 @@ create index if not exists idx_templates_household_due on public.recurring_templ
 create table if not exists public.savings_goals (
   id uuid primary key default gen_random_uuid(),
   household_id uuid not null references public.households(id) on delete cascade,
-  created_by text not null check (created_by in ('me', 'spouse')) default 'me',
+  created_by uuid not null, -- household_members.id (member UUID, ADR-002)
   updated_at timestamptz not null default now(),
   is_deleted smallint not null default 0 check (is_deleted in (0, 1)),
   visibility text not null default 'shared' check (visibility in ('shared', 'private')),
@@ -204,7 +211,7 @@ create table if not exists public.savings_goals (
 create table if not exists public.goal_contributions (
   id uuid primary key default gen_random_uuid(),
   household_id uuid not null references public.households(id) on delete cascade,
-  created_by text not null check (created_by in ('me', 'spouse')) default 'me',
+  created_by uuid not null, -- household_members.id (member UUID, ADR-002)
   updated_at timestamptz not null default now(),
   is_deleted smallint not null default 0 check (is_deleted in (0, 1)),
   visibility text not null default 'shared' check (visibility in ('shared', 'private')),
@@ -218,7 +225,7 @@ create table if not exists public.goal_contributions (
 create table if not exists public.wealth_items (
   id uuid primary key default gen_random_uuid(),
   household_id uuid not null references public.households(id) on delete cascade,
-  created_by text not null check (created_by in ('me', 'spouse')) default 'me',
+  created_by uuid not null, -- household_members.id (member UUID, ADR-002)
   updated_at timestamptz not null default now(),
   is_deleted smallint not null default 0 check (is_deleted in (0, 1)),
   visibility text not null default 'shared' check (visibility in ('shared', 'private')),
@@ -234,7 +241,7 @@ create table if not exists public.wealth_items (
 create table if not exists public.net_worth_snapshots (
   id uuid primary key default gen_random_uuid(),
   household_id uuid not null references public.households(id) on delete cascade,
-  created_by text not null check (created_by in ('me', 'spouse')) default 'me',
+  created_by uuid not null, -- household_members.id (member UUID, ADR-002)
   updated_at timestamptz not null default now(),
   is_deleted smallint not null default 0 check (is_deleted in (0, 1)),
   visibility text not null default 'shared' check (visibility in ('shared', 'private')),
@@ -272,14 +279,14 @@ as $$
   );
 $$;
 
-create or replace function public.current_member_key(target_household_id uuid)
-returns text
+create or replace function public.current_member_id(target_household_id uuid)
+returns uuid
 language sql
 stable
 security definer
 set search_path = public
 as $$
-  select hm.member_key
+  select hm.id
   from public.household_members hm
   where hm.household_id = target_household_id
     and hm.auth_user_id = auth.uid()
@@ -344,7 +351,7 @@ create policy "household_members_update_self_or_owner"
   );
 
 -- Domain tables policy template:
---   - SELECT: household members see `visibility = 'shared'`; `private` rows only to their creator (`created_by = current_member_key`)
+--   - SELECT: household members see `visibility = 'shared'`; `private` rows only to their creator (`created_by = current_member_id`)
 --   - INSERT: household members can insert rows tagged with their own `created_by`
 --   - UPDATE: household members can update `shared` rows or their own `private` rows (supports soft delete via `is_deleted = 1`)
 
@@ -353,21 +360,21 @@ create policy "accounts_select_household"
   on public.accounts for select
   using (
     public.is_household_member(household_id)
-    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+    and (visibility = 'shared' or created_by = public.current_member_id(household_id))
   );
 
 create policy "accounts_insert_member"
   on public.accounts for insert
   with check (
     public.is_household_member(household_id)
-    and created_by = public.current_member_key(household_id)
+    and created_by = public.current_member_id(household_id)
   );
 
 create policy "accounts_update_member"
   on public.accounts for update
   using (
     public.is_household_member(household_id)
-    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+    and (visibility = 'shared' or created_by = public.current_member_id(household_id))
   )
   with check (public.is_household_member(household_id));
 
@@ -376,21 +383,21 @@ create policy "categories_select_household"
   on public.categories for select
   using (
     public.is_household_member(household_id)
-    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+    and (visibility = 'shared' or created_by = public.current_member_id(household_id))
   );
 
 create policy "categories_insert_member"
   on public.categories for insert
   with check (
     public.is_household_member(household_id)
-    and created_by = public.current_member_key(household_id)
+    and created_by = public.current_member_id(household_id)
   );
 
 create policy "categories_update_member"
   on public.categories for update
   using (
     public.is_household_member(household_id)
-    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+    and (visibility = 'shared' or created_by = public.current_member_id(household_id))
   )
   with check (public.is_household_member(household_id));
 
@@ -399,21 +406,21 @@ create policy "transactions_select_household"
   on public.transactions for select
   using (
     public.is_household_member(household_id)
-    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+    and (visibility = 'shared' or created_by = public.current_member_id(household_id))
   );
 
 create policy "transactions_insert_member"
   on public.transactions for insert
   with check (
     public.is_household_member(household_id)
-    and created_by = public.current_member_key(household_id)
+    and created_by = public.current_member_id(household_id)
   );
 
 create policy "transactions_update_member"
   on public.transactions for update
   using (
     public.is_household_member(household_id)
-    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+    and (visibility = 'shared' or created_by = public.current_member_id(household_id))
   )
   with check (public.is_household_member(household_id));
 
@@ -422,21 +429,21 @@ create policy "renewals_select_household"
   on public.recurring_renewals for select
   using (
     public.is_household_member(household_id)
-    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+    and (visibility = 'shared' or created_by = public.current_member_id(household_id))
   );
 
 create policy "renewals_insert_member"
   on public.recurring_renewals for insert
   with check (
     public.is_household_member(household_id)
-    and created_by = public.current_member_key(household_id)
+    and created_by = public.current_member_id(household_id)
   );
 
 create policy "renewals_update_member"
   on public.recurring_renewals for update
   using (
     public.is_household_member(household_id)
-    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+    and (visibility = 'shared' or created_by = public.current_member_id(household_id))
   )
   with check (public.is_household_member(household_id));
 
@@ -445,21 +452,21 @@ create policy "attachments_select_household"
   on public.attachments for select
   using (
     public.is_household_member(household_id)
-    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+    and (visibility = 'shared' or created_by = public.current_member_id(household_id))
   );
 
 create policy "attachments_insert_member"
   on public.attachments for insert
   with check (
     public.is_household_member(household_id)
-    and created_by = public.current_member_key(household_id)
+    and created_by = public.current_member_id(household_id)
   );
 
 create policy "attachments_update_member"
   on public.attachments for update
   using (
     public.is_household_member(household_id)
-    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+    and (visibility = 'shared' or created_by = public.current_member_id(household_id))
   )
   with check (public.is_household_member(household_id));
 
@@ -468,21 +475,21 @@ create policy "category_budgets_select_household"
   on public.category_budgets for select
   using (
     public.is_household_member(household_id)
-    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+    and (visibility = 'shared' or created_by = public.current_member_id(household_id))
   );
 
 create policy "category_budgets_insert_member"
   on public.category_budgets for insert
   with check (
     public.is_household_member(household_id)
-    and created_by = public.current_member_key(household_id)
+    and created_by = public.current_member_id(household_id)
   );
 
 create policy "category_budgets_update_member"
   on public.category_budgets for update
   using (
     public.is_household_member(household_id)
-    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+    and (visibility = 'shared' or created_by = public.current_member_id(household_id))
   )
   with check (public.is_household_member(household_id));
 
@@ -491,19 +498,19 @@ create policy "recurring_templates_select_household"
   on public.recurring_templates for select
   using (
     public.is_household_member(household_id)
-    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+    and (visibility = 'shared' or created_by = public.current_member_id(household_id))
   );
 create policy "recurring_templates_insert_member"
   on public.recurring_templates for insert
   with check (
     public.is_household_member(household_id)
-    and created_by = public.current_member_key(household_id)
+    and created_by = public.current_member_id(household_id)
   );
 create policy "recurring_templates_update_member"
   on public.recurring_templates for update
   using (
     public.is_household_member(household_id)
-    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+    and (visibility = 'shared' or created_by = public.current_member_id(household_id))
   )
   with check (public.is_household_member(household_id));
 
@@ -512,19 +519,19 @@ create policy "savings_goals_select_household"
   on public.savings_goals for select
   using (
     public.is_household_member(household_id)
-    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+    and (visibility = 'shared' or created_by = public.current_member_id(household_id))
   );
 create policy "savings_goals_insert_member"
   on public.savings_goals for insert
   with check (
     public.is_household_member(household_id)
-    and created_by = public.current_member_key(household_id)
+    and created_by = public.current_member_id(household_id)
   );
 create policy "savings_goals_update_member"
   on public.savings_goals for update
   using (
     public.is_household_member(household_id)
-    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+    and (visibility = 'shared' or created_by = public.current_member_id(household_id))
   )
   with check (public.is_household_member(household_id));
 
@@ -533,19 +540,19 @@ create policy "goal_contributions_select_household"
   on public.goal_contributions for select
   using (
     public.is_household_member(household_id)
-    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+    and (visibility = 'shared' or created_by = public.current_member_id(household_id))
   );
 create policy "goal_contributions_insert_member"
   on public.goal_contributions for insert
   with check (
     public.is_household_member(household_id)
-    and created_by = public.current_member_key(household_id)
+    and created_by = public.current_member_id(household_id)
   );
 create policy "goal_contributions_update_member"
   on public.goal_contributions for update
   using (
     public.is_household_member(household_id)
-    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+    and (visibility = 'shared' or created_by = public.current_member_id(household_id))
   )
   with check (public.is_household_member(household_id));
 
@@ -554,19 +561,19 @@ create policy "wealth_items_select_household"
   on public.wealth_items for select
   using (
     public.is_household_member(household_id)
-    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+    and (visibility = 'shared' or created_by = public.current_member_id(household_id))
   );
 create policy "wealth_items_insert_member"
   on public.wealth_items for insert
   with check (
     public.is_household_member(household_id)
-    and created_by = public.current_member_key(household_id)
+    and created_by = public.current_member_id(household_id)
   );
 create policy "wealth_items_update_member"
   on public.wealth_items for update
   using (
     public.is_household_member(household_id)
-    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+    and (visibility = 'shared' or created_by = public.current_member_id(household_id))
   )
   with check (public.is_household_member(household_id));
 
@@ -575,18 +582,18 @@ create policy "net_worth_snapshots_select_household"
   on public.net_worth_snapshots for select
   using (
     public.is_household_member(household_id)
-    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+    and (visibility = 'shared' or created_by = public.current_member_id(household_id))
   );
 create policy "net_worth_snapshots_insert_member"
   on public.net_worth_snapshots for insert
   with check (
     public.is_household_member(household_id)
-    and created_by = public.current_member_key(household_id)
+    and created_by = public.current_member_id(household_id)
   );
 create policy "net_worth_snapshots_update_member"
   on public.net_worth_snapshots for update
   using (
     public.is_household_member(household_id)
-    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+    and (visibility = 'shared' or created_by = public.current_member_id(household_id))
   )
   with check (public.is_household_member(household_id));

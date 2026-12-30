@@ -7,7 +7,7 @@ import {
   formatShortDate, parseIsoDateLocal, todayIsoDate,
 } from './finance';
 import { categoryAmounts, normalizeTags } from './ledger';
-import { authorWriteError } from './members';
+import { authorWriteError, canManageMembers, isPlaceholderMember } from './members';
 
 /**
  * Goals + manual net worth + FY tax summary (#22).
@@ -51,7 +51,14 @@ export function scopedWriteError(
   const author = authorWriteError(members, actorId);
   if (author) return author;
   if (memberId !== null && memberId !== actorId) {
-    return `Only that member can change their personal ${noun}.`;
+    // #34: a placeholder member has no login yet, so the owner/admin who
+    // keeps their records may set up personal goals for them. A member
+    // who uses the app keeps sole control of their personal records.
+    const actor = members.find((m) => m.id === actorId);
+    const target = members.find((m) => m.id === memberId && m.is_deleted === 0 && m.status === 'active');
+    if (!(target && isPlaceholderMember(target) && canManageMembers(actor?.role))) {
+      return `Only that member can change their personal ${noun}.`;
+    }
   }
   return null;
 }

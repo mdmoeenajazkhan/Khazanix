@@ -1,7 +1,7 @@
 # Members & Workspaces — Competitive Analysis (Epic #33)
 
 **Date:** 2026-12-30 · **Baseline:** main `b925335`, M1 N-member local model shipped; accounts/sync/invites not built (#23, INVITES_PLAN M2–M4; decisions D-1/D-3/D-5/D-6 + E2EE vs RLS pending)
-**Question from owner:** How can members be added (e.g. family) without hardcoding relationships like "wife"? Not a two-person app — shared in complex setups too, e.g. a company tracking expenses. Analysis + tracking issues (Epic #33, stories #34–#40, tasks #41–#42) before any implementation. Nothing in §§5–6 is shipped; M1 single-household local members are the current reality.
+**Question from owner:** How can members be added (e.g. family) without hardcoding relationships like "wife"? Not a two-person app — shared in complex setups too, e.g. a company tracking expenses. Analysis + tracking issues (Epic #33, stories #34–#40, tasks #41–#42) before any implementation. Update: #34 relationship-free member profiles (optional display-only label, placeholder members, names-only onboarding) shipped in Unreleased after this analysis; the rest of §§5–6 is not shipped, and M1 single-household local members remain the current reality.
 
 Prices/features checked Dec 2026 from official help/pricing pages where available; Indian fintech pricing changes often — verify in-app before quoting externally. ND = not documented in sources checked.
 

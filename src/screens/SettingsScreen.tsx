@@ -39,7 +39,7 @@ import {
 } from '../services/reminderService';
 import { getSupabaseSyncReadiness } from '../services/supabaseConfig';
 import { CURRENCY_OPTIONS, type HouseholdMember, type ThemePreference } from '../types/domain';
-import { roleLabel } from '../utils/members';
+import { memberProfileSummary, roleLabel } from '../utils/members';
 import { confirmAction, showMessage } from '../utils/alerts';
 
 export function SettingsScreen({ onBack }: { onBack?: () => void }) {
@@ -386,8 +386,8 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
                 title={member.display_name}
                 subtitle={
                   isActive
-                    ? `${roleLabel(member.role)} · active on this device`
-                    : roleLabel(member.role)
+                    ? `${memberProfileSummary(member)} · active now`
+                    : memberProfileSummary(member)
                 }
                 trailing={
                   <Badge
@@ -444,10 +444,13 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
           </Text>
         )}
         <Text style={styles.actionDesc}>
-          Members currently share this one device — inviting family to join from their own
-          phone is not available yet. Roles (owner, admin, member, viewer) control what can
-          be changed here; they are not account security, since anyone who can unlock the
-          app can switch the active member.
+          Add any person by name, with an optional label (for example Amma or Flatmate).
+          A label never changes what someone can see or do. People marked “No login yet”
+          are in the ledger without their own login — entries, budgets and goals can be
+          added for them on this device; inviting them to their own phone is not available
+          yet. Roles (owner, admin, member, viewer) control what can be changed here; they
+          are not account security, since anyone who can unlock the app can switch the
+          active member.
         </Text>
       </Card>
 

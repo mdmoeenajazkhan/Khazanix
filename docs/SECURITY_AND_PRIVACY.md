@@ -5,7 +5,7 @@
 |---|---|
 | Casual physical access to unlocked phone | Optional biometric lock (`expo-local-authentication`) using Face ID / Touch ID on iOS and Fingerprint / Face Unlock on Android. |
 | Accidental commit of secrets or real financial data | Strict `.gitignore` blocks `.env`, `.env.local`, `*.db`, `*.sqlite*`, `khazanix-backup-*.json`, `khazanix-transactions-*.csv`, `backups/`, `exports/`, and native signing keys. |
-| Exposure of spouse's `private` entries during cloud sync | Every row includes `visibility` (`'shared' \| 'private'`). Draft Supabase RLS policies in `supabase/migrations/001_init.sql` enforce private row isolation on the server. |
+| Exposure of a member's `private` entries during cloud sync | Every row includes `visibility` (`'shared' \| 'private'`). Draft Supabase RLS policies in `supabase/migrations/001_init.sql` enforce private row isolation on the server. |
 | Hardcoded database or service-role credentials | Client code reads only `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY`. `service_role` keys are strictly forbidden in the mobile bundle. |
 | Malformed/tampered backup import | Encrypted archives must pass AES-GCM authentication (header + ciphertext) before decryption; then `validateBackupPayload()` strictly checks schema version, required tables, and all 6 sync metadata fields before any merge. Wrong password/tamper imports nothing. |
 | SQL injection | All SQLite queries use parameterized `?` bindings (never string concatenation of user input). |

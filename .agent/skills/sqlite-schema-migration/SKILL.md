@@ -11,7 +11,7 @@ Use this skill whenever adding a table, altering a column, or adding an index in
 1. **Sync Metadata on Every Domain Table:**
    - `id TEXT PRIMARY KEY NOT NULL` (client-generated UUID via `expo-crypto`, **never** `INTEGER PRIMARY KEY AUTOINCREMENT`)
    - `household_id TEXT NOT NULL` (default `'local-household'` in Phase 1)
-   - `created_by TEXT NOT NULL DEFAULT 'me' CHECK (created_by IN ('me', 'spouse'))`
+   - `created_by TEXT NOT NULL` (member UUID, `household_members.id`; legacy `me`/`spouse` retired in schema v2)
    - `updated_at TEXT NOT NULL` (ISO 8601 UTC string)
    - `is_deleted INTEGER NOT NULL DEFAULT 0 CHECK (is_deleted IN (0, 1))`
    - `visibility TEXT NOT NULL DEFAULT 'shared' CHECK (visibility IN ('shared', 'private'))`

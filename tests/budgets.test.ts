@@ -25,17 +25,17 @@ import { buildBackupPayload, validateBackupPayload } from '../src/utils/sync';
 
 const TS = '2026-12-01T00:00:00.000Z';
 const OWNER = 'm-owner';
-const SPOUSE = 'm-spouse';
+const OTHER = 'm-other';
 const VIEWER = 'm-viewer';
 
 function member(id: string, role: HouseholdMember['role']): HouseholdMember {
   return {
     id, household_id: 'h1', created_by: OWNER, updated_at: TS, is_deleted: 0,
-    visibility: 'shared', display_name: id, role, status: 'active',
+    visibility: 'shared', display_name: id, member_label: '', is_placeholder: role === 'owner' ? 0 : 1, role, status: 'active',
     color: '#000', joined_at: TS, auth_user_id: null,
   };
 }
-const members = [member(OWNER, 'owner'), member(SPOUSE, 'member'), member(VIEWER, 'viewer')];
+const members = [member(OWNER, 'owner'), member(OTHER, 'member'), member(VIEWER, 'viewer')];
 
 function category(id: string, parent_id: string | null = null, kind: Category['kind'] = 'expense'): Category {
   return {
@@ -75,8 +75,8 @@ const DEC = monthRange(2026, 11);
 describe('#18 budget scope and privacy', () => {
   const txs = [
     tx({ amount: 3000, created_by: OWNER, visibility: 'shared' }),
-    tx({ amount: 2000, created_by: SPOUSE, visibility: 'shared', category_id: 'delivery' }),
-    tx({ amount: 5000, created_by: SPOUSE, visibility: 'private' }),
+    tx({ amount: 2000, created_by: OTHER, visibility: 'shared', category_id: 'delivery' }),
+    tx({ amount: 5000, created_by: OTHER, visibility: 'private' }),
     tx({ amount: 700, created_by: OWNER, visibility: 'private' }),
     tx({ amount: 999, category_id: 'groceries' }),
     tx({ amount: 888, type: 'income', category_id: 'income' }),
@@ -88,7 +88,7 @@ describe('#18 budget scope and privacy', () => {
 
   it('personal budget counts only that member, incl. their private spend', () => {
     assert.equal(
-      spentForBudget(budget({ member_id: SPOUSE, visibility: 'private' }), txs, categories, DEC),
+      spentForBudget(budget({ member_id: OTHER, visibility: 'private' }), txs, categories, DEC),
       7000
     );
     assert.equal(
@@ -101,11 +101,11 @@ describe('#18 budget scope and privacy', () => {
     const budgets = [
       budget({ id: 'house' }),
       budget({ id: 'mine', member_id: OWNER, visibility: 'private' }),
-      budget({ id: 'hers', member_id: SPOUSE, visibility: 'private' }),
+      budget({ id: 'hers', member_id: OTHER, visibility: 'private' }),
     ];
     const combined = budgetProgress(budgets, txs, categories, 'combined', DEC, new Date(2026, 11, 15));
     assert.deepEqual(combined.map((p) => p.budget.id), ['house']);
-    const hers = budgetProgress(budgets, txs, categories, SPOUSE, DEC, new Date(2026, 11, 15));
+    const hers = budgetProgress(budgets, txs, categories, OTHER, DEC, new Date(2026, 11, 15));
     assert.deepEqual(hers.map((p) => p.budget.id), ['hers']);
     assert.equal(hers[0].spent, 7000);
   });
@@ -237,13 +237,13 @@ describe('#18 monthly review', () => {
     tx({ amount: 4000, occurred_at: '2026-11-05' }),
     tx({ amount: 6000, category_id: 'groceries', occurred_at: '2026-12-06' }),
     tx({ amount: 8000, category_id: 'groceries', occurred_at: '2026-11-06' }),
-    tx({ amount: 50000, visibility: 'private', created_by: SPOUSE, occurred_at: '2026-12-07' }),
+    tx({ amount: 50000, visibility: 'private', created_by: OTHER, occurred_at: '2026-12-07' }),
     tx({ amount: 32000, category_id: 'home', occurred_at: '2026-12-08', renewal_id: 'r-paid' }),
   ];
   const renewals = [
     renewal({ id: 'r-paid', title: 'Car service', amount: 32000, next_due_date: '2027-12-08', last_paid_at: '2026-12-08' }),
     renewal({ id: 'r-due', title: 'Health insurance', next_due_date: '2027-01-20' }),
-    renewal({ id: 'r-private', title: 'Secret policy', visibility: 'private', created_by: SPOUSE, next_due_date: '2027-01-10' }),
+    renewal({ id: 'r-private', title: 'Secret policy', visibility: 'private', created_by: OTHER, next_due_date: '2027-01-10' }),
   ];
   const budgets = [budget({ id: 'house', monthly_amount: 10000 })];
 
@@ -285,7 +285,7 @@ describe('#18 backup + schema v4', () => {
     assert.equal(sample.category_budgets.length, 2);
     assert.ok(sample.category_budgets.every((b) => b.is_sample === 1));
     const payload = buildBackupPayload({ ...base, ...sample });
-    assert.equal(payload.schema_version, 6);
+    assert.equal(payload.schema_version, 7);
     const validated = validateBackupPayload(JSON.parse(JSON.stringify(payload)));
     assert.equal(validated.tables.category_budgets.length, 2);
 
@@ -294,7 +294,7 @@ describe('#18 backup + schema v4', () => {
     delete (v3.tables as Record<string, unknown>).category_budgets;
     const imported = validateBackupPayload(v3);
     assert.deepEqual(imported.tables.category_budgets, []);
-    assert.equal(imported.schema_version, 6);
+    assert.equal(imported.schema_version, 7);
     void BASE_IDS;
   });
 
@@ -317,7 +317,7 @@ describe('#18 backup + schema v4', () => {
     for (const col of ['id', 'household_id', 'created_by', 'updated_at', 'is_deleted', 'visibility', 'category_id', 'member_id', 'monthly_amount', 'rollover']) {
       assert.ok(cols.includes(col), `missing ${col}`);
     }
-    assert.equal(MIGRATIONS[MIGRATIONS.length - 1].version, 6);
+    assert.equal(MIGRATIONS[MIGRATIONS.length - 1].version, 7);
     db.close();
   });
 });

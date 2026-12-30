@@ -5,7 +5,7 @@ import { spacing, typography, type ThemeColors } from '../constants/theme';
 import { useAppData } from '../context/AppDataContext';
 import { useThemedStyles } from '../context/ThemeContext';
 import type { HouseholdMember, MemberRole } from '../types/domain';
-import { ASSIGNABLE_ROLES, roleLabel } from '../utils/members';
+import { ASSIGNABLE_ROLES, memberProfileSummary, roleLabel } from '../utils/members';
 import { Button } from './Button';
 import { Chip } from './Chip';
 import { TextField } from './Fields';
@@ -39,6 +39,9 @@ export function MemberFormSheet({
   const styles = useThemedStyles(createStyles);
   const { showToast } = useToast();
   const [name, setName] = useState(member?.display_name ?? '');
+  const [memberLabel, setMemberLabel] = useState(member?.member_label ?? '');
+  // Placeholder by default for a new person: in the ledger, no login yet.
+  const [isPlaceholder, setIsPlaceholder] = useState(member ? member.is_placeholder === 1 : true);
   const [role, setRole] = useState<Exclude<MemberRole, 'owner'>>(
     member && member.role !== 'owner' ? member.role : 'member'
   );
@@ -56,11 +59,15 @@ export function MemberFormSheet({
       if (member) {
         await updateMember(member.id, {
           display_name: name.trim(),
-          ...(isOwner ? {} : { role }),
+          member_label: memberLabel.trim(),
+          ...(isOwner ? {} : { role, is_placeholder: isPlaceholder ? 1 : 0 }),
         });
         showToast({ message: 'Member updated.' });
       } else {
-        await addMember(name.trim(), role);
+        await addMember(name.trim(), role, {
+          member_label: memberLabel.trim(),
+          is_placeholder: isPlaceholder ? 1 : 0,
+        });
         showToast({ message: `${name.trim()} added to this household on this device.` });
       }
       onClose();
@@ -88,8 +95,8 @@ export function MemberFormSheet({
         <Avatar name={name || '?'} color={member?.color} size={44} />
         <Text style={styles.help}>
           {member
-            ? 'Rename or change what this person can do on this device.'
-            : 'Add someone who shares this household on this device — family invites to their own phone are not available yet.'}
+            ? memberProfileSummary(member)
+            : 'Add any person by name — a parent, child, flatmate or anyone else. Invites to their own phone are not available yet.'}
         </Text>
       </View>
       <TextField
@@ -99,6 +106,39 @@ export function MemberFormSheet({
         placeholder="e.g. Amma, Ravi, Priya"
         error={touched && !name.trim() ? 'Give this member a name.' : null}
       />
+      <TextField
+        label="Label (optional)"
+        value={memberLabel}
+        onChangeText={setMemberLabel}
+        placeholder="e.g. Amma, Flatmate, Accounts"
+      />
+      <Text style={styles.help}>
+        A label is just a reminder for you. It does not change what this person can see or do.
+      </Text>
+      {!isOwner ? (
+        <>
+          <Text style={styles.label}>Does this person use the app?</Text>
+          <View style={styles.chipRow}>
+            <Chip
+              label="No login yet"
+              selected={isPlaceholder}
+              accessibilityLabel="No login yet — entries can be added for them on this device"
+              onPress={() => setIsPlaceholder(true)}
+            />
+            <Chip
+              label="Uses this device"
+              selected={!isPlaceholder}
+              accessibilityLabel="Uses this device"
+              onPress={() => setIsPlaceholder(false)}
+            />
+          </View>
+          <Text style={styles.help}>
+            {isPlaceholder
+              ? 'They are in the ledger without a login. You can add entries, budgets and goals for them here.'
+              : 'They share this device and can be picked as the active member.'}
+          </Text>
+        </>
+      ) : null}
       <Text style={styles.label}>Role</Text>
       {isOwner ? (
         <Text style={styles.help}>

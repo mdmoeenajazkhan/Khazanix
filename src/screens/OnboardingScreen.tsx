@@ -16,7 +16,8 @@ import { getBiometricStatus, type BiometricStatus } from '../services/biometricS
 import { formatCurrency } from '../utils/finance';
 
 /**
- * First-run onboarding (UI-4/D4, DESIGN §5.2): owner + optional member → real
+ * First-run onboarding (UI-4/D4, DESIGN §5.2): your name + optional other
+ * person (names only, #34 — no relationship assumed) → real
  * accounts OR explicit sample-data opt-in → lock offer + backup reminder.
  * Every step is skippable; nothing is pre-loaded silently.
  */
@@ -43,8 +44,8 @@ export function OnboardingScreen() {
   const owner = members.find((m) => m.role === 'owner') ?? members[0];
   const [householdName, setHouseholdName] = useState(household?.name ?? '');
   const [ownerName, setOwnerName] = useState(owner?.display_name ?? '');
-  // Optional second member (M1): blank means a one-person household for
-  // now; more members can be added anytime in Settings → Members.
+  // Optional other person (#34): blank means a one-person household for
+  // now; more people can be added anytime in Settings → Members.
   const [secondName, setSecondName] = useState('');
   const [accountFormOpen, setAccountFormOpen] = useState(false);
   const [biometric, setBiometric] = useState<BiometricStatus | null>(null);
@@ -117,7 +118,7 @@ export function OnboardingScreen() {
             label="Household name"
             value={householdName}
             onChangeText={setHouseholdName}
-            placeholder="e.g. Khan Family"
+            placeholder="e.g. Our home"
           />
           <View style={styles.memberRow}>
             <Avatar name={ownerName || 'Me'} color={owner?.color} size={40} />
@@ -129,16 +130,17 @@ export function OnboardingScreen() {
             <Avatar name={secondName || '?'} color="#0F766E" size={40} />
             <View style={styles.flex}>
               <TextField
-                label="Add a family member (optional)"
+                label="Add another person (optional)"
                 value={secondName}
                 onChangeText={setSecondName}
-                placeholder="e.g. spouse, parent — or leave blank"
+                placeholder="Their name — or leave blank"
               />
             </View>
           </View>
           <Text style={styles.body}>
-            Members share this device for now. You can add more people, and set who can edit,
-            anytime in Settings → Members.
+            One person is enough to start. Anyone you add is in the ledger on this device,
+            with no login of their own yet. Add more people, labels and roles anytime in
+            Settings → Members.
           </Text>
           <Button label="Continue" onPress={() => void saveNames()} loading={busy} />
           <Button label="Skip" variant="ghost" onPress={() => setStep(2)} />

@@ -1,8 +1,8 @@
 # Database Schema — Khazanix
 
 This document is the source of truth for parity between:
-- **Local SQLite:** [`src/db/schema.ts`](../src/db/schema.ts) (`expo-sqlite`, version `6` — #22 goals/wealth/snapshots; v5 #20 tags/splits/recurring templates; v4 #18 category budgets; v3 was #19 reminder opt-out + vault expiry, v2 M1 N-member local model, v1 the fixed `me`/`spouse` schema)
-- **Cloud PostgreSQL + RLS Draft:** [`supabase/migrations/001_init.sql`](../supabase/migrations/001_init.sql)
+- **Local SQLite:** [`src/db/schema.ts`](../src/db/schema.ts) (`expo-sqlite`, version `7` — #34 member profiles; v6 #22 goals/wealth/snapshots; v5 #20 tags/splits/recurring templates; v4 #18 category budgets; v3 was #19 reminder opt-out + vault expiry, v2 M1 N-member local model, v1 the fixed `me`/`spouse` schema)
+- **Cloud PostgreSQL + RLS Draft:** [`supabase/migrations/001_init.sql`](../supabase/migrations/001_init.sql) + [`002_member_profiles.sql`](../supabase/migrations/002_member_profiles.sql) (draft only, not applied; member-UUID `created_by`, RLS by member id)
 
 ## Shared Sync Metadata Columns (Required on Every Table)
 | Column | SQLite Type | Postgres Type | Constraints / Default |
@@ -30,7 +30,9 @@ One row per household member (M1 N-member local model, ADR-002). Identity is
 the row `id` (UUID); every record's `created_by` references it. Exactly one
 active `owner` per household. Removed members are soft-deleted
 (`is_deleted = 1`, `status = 'removed'`) and their entries stay attributed.
-- `display_name` (`TEXT`, NOT NULL)
+- `display_name` (`TEXT`, NOT NULL — name only; relationship is never assumed, #34)
+- `member_label` (`TEXT`, NOT NULL DEFAULT `''`, schema v7/#34 — optional free-text label such as Amma/Flatmate/Accounts; **display only: no scope, permission, aggregate or RLS logic may read it**)
+- `is_placeholder` (`INTEGER`/`smallint`, NOT NULL DEFAULT `1`, `CHECK IN (0, 1)`, schema v7/#34 — 1 = person in the ledger with no login/device yet, `auth_user_id` NULL until claimed on invite accept #37; owner is always 0; entries/budgets/goals may be attributed to a placeholder, viewer read-only unchanged)
 - `role` (`TEXT`, NOT NULL, `CHECK IN ('owner', 'admin', 'member', 'viewer')`, decision D-2)
 - `status` (`TEXT`, NOT NULL, `CHECK IN ('active', 'removed')`)
 - `color` (`TEXT`, NOT NULL, avatar palette hex)
@@ -41,8 +43,13 @@ Migration v2 rebuilds all 7 tables dropping the v1 `('me', 'spouse')` CHECKs,
 rewrites `created_by` `me` → owner member id / `spouse` → second member id,
 and maps role `partner` → `member` (D-4: the former fixed spouse is a normal
 member). Web `localStorage` snapshots and v1 JSON backups migrate the same
-way (`src/utils/members.ts`); backup `schema_version` is now `6` (#22), v1–v5 imports
-still accepted (older backups import with no budgets/templates/goals/wealth and no tags/splits).
+way (`src/utils/members.ts`); backup `schema_version` is now `7` (#34), v1–v6 imports
+still accepted (older backups import with no budgets/templates/goals/wealth, no
+tags/splits, and an empty `member_label`; placeholder defaults to owner/auth-linked
+= 0, anyone else = 1). Migration v7 adds `member_label` + `is_placeholder` and
+marks the owner (and any auth-linked member) as not a placeholder; existing
+non-owner members default to placeholder because no login exists yet, and can be
+marked “Uses this device” in Settings → Members.
 
 ### 3. `accounts`
 Financial accounts used for transactions and renewals.

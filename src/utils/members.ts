@@ -36,6 +36,35 @@ export const MEMBER_ROLES: MemberRole[] = ['owner', 'admin', 'member', 'viewer']
 /** Roles that may be assigned when adding/editing (never a second owner). */
 export const ASSIGNABLE_ROLES: Exclude<MemberRole, 'owner'>[] = ['admin', 'member', 'viewer'];
 
+export const MEMBER_LABEL_MAX_LENGTH = 60;
+
+/** Placeholder = in the ledger, no login/device of their own yet (#34). */
+export function isPlaceholderMember(member: HouseholdMember): boolean {
+  return member.is_placeholder === 1 && !member.auth_user_id;
+}
+
+/** Plain household wording for a member's status (#34). */
+export function memberStatusText(member: HouseholdMember): string {
+  if (member.status === 'removed' || member.is_deleted === 1) return 'Removed';
+  return isPlaceholderMember(member) ? 'No login yet' : 'Uses this device';
+}
+
+/**
+ * One-line profile summary: role, optional label, status, joined date.
+ * The label is shown here and nowhere in logic (display-only, #34).
+ */
+export function memberProfileSummary(member: HouseholdMember): string {
+  const joined = member.joined_at ? member.joined_at.slice(0, 10) : '';
+  return [
+    roleLabel(member.role),
+    member.member_label?.trim() ? member.member_label.trim() : null,
+    memberStatusText(member),
+    joined ? `Joined ${joined}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 export function roleLabel(role: MemberRole): string {
   switch (role) {
     case 'owner':
@@ -97,13 +126,17 @@ export function addMemberError(
   members: HouseholdMember[],
   actorId: MemberId,
   name: string,
-  role: MemberRole
+  role: MemberRole,
+  memberLabel = ''
 ): string | null {
   const actor = activeMembers(members).find((m) => m.id === actorId);
   if (!actor || !canManageMembers(actor.role)) {
     return 'Only the owner or an admin can add members.';
   }
   if (!name.trim()) return 'Enter a name for the new member.';
+  if (memberLabel.trim().length > MEMBER_LABEL_MAX_LENGTH) {
+    return `Keep the label under ${MEMBER_LABEL_MAX_LENGTH} characters.`;
+  }
   if (role === 'owner') return 'The household already has an owner.';
   return null;
 }
@@ -112,7 +145,7 @@ export function updateMemberError(
   members: HouseholdMember[],
   actorId: MemberId,
   memberId: MemberId,
-  patch: { display_name?: string; role?: MemberRole }
+  patch: { display_name?: string; role?: MemberRole; member_label?: string; is_placeholder?: 0 | 1 }
 ): string | null {
   const actor = activeMembers(members).find((m) => m.id === actorId);
   if (!actor || !canManageMembers(actor.role)) {
@@ -122,6 +155,15 @@ export function updateMemberError(
   if (!target) return 'Member not found.';
   if (patch.display_name !== undefined && !patch.display_name.trim()) {
     return 'Enter a name.';
+  }
+  if (
+    patch.member_label !== undefined &&
+    patch.member_label.trim().length > MEMBER_LABEL_MAX_LENGTH
+  ) {
+    return `Keep the label under ${MEMBER_LABEL_MAX_LENGTH} characters.`;
+  }
+  if (target.role === 'owner' && patch.is_placeholder === 1) {
+    return 'The owner uses this device and cannot be a placeholder member.';
   }
   if (patch.role !== undefined) {
     if (target.role === 'owner' && patch.role !== 'owner') {
@@ -188,6 +230,17 @@ export function normalizeMemberRow(row: HouseholdMember): HouseholdMember {
     joined_at:
       typeof row.joined_at === 'string' && row.joined_at ? row.joined_at : row.updated_at,
     auth_user_id: typeof row.auth_user_id === 'string' ? row.auth_user_id : null,
+    // #34: older rows/backups (v1-v6) have no label -> empty. Placeholder
+    // defaults: owner/auth-linked = uses a device; anyone else with no
+    // login yet is a placeholder until marked otherwise.
+    member_label:
+      typeof raw.member_label === 'string' ? raw.member_label.trim() : '',
+    is_placeholder:
+      legacyRole(row.role) === 'owner' || typeof row.auth_user_id === 'string'
+        ? 0
+        : raw.is_placeholder === 0 || raw.is_placeholder === false
+          ? 0
+          : 1,
   };
 }
 

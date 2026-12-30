@@ -54,5 +54,17 @@ and is the irreversible schema step, so it ships first (M1).
 - **Cons / Tradeoffs:** the v2 table rebuild is the riskiest migration so
   far (fixture-tested, including FK check, but not yet device-verified);
   members still share one device with no accounts, so "invite" is not
-  satisfied until M3; the Supabase draft (`supabase/migrations/001_init.sql`)
-  still mirrors the v1 `me`/`spouse` checks and must be rewritten in M2.
+  satisfied until M3. (Update, #34: the Supabase draft now mirrors the
+  member-UUID model — `created_by uuid`, roles owner/admin/member/viewer,
+  RLS by `current_member_id` — plus `member_label`/`is_placeholder`;
+  still a draft, not applied, until M2.)
+
+## Update (#34, shipped in Unreleased)
+Member profiles are relationship-free: name + role are required, an
+optional free-text `member_label` (e.g. Amma, Flatmate, Accounts) is
+display-only and never read by scope, permission or aggregate logic
+(test + grep proof in `tests/memberProfiles.test.ts`), and
+`is_placeholder` marks a person in the ledger with no login/device yet
+(entries/budgets/goals attributable; claim-on-invite is #37). Schema and
+backup v7; v1–v6 backups import with an empty label. Onboarding asks
+names only and assumes no second member.

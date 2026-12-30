@@ -47,6 +47,18 @@ export interface Household extends SyncMetadata {
 
 export interface HouseholdMember extends SyncMetadata {
   display_name: string;
+  /**
+   * Optional free-text label chosen by the household (e.g. Amma,
+   * Flatmate, Accounts) (#34). Display only: no scope, permission or
+   * aggregate logic may read it. Empty string = no label.
+   */
+  member_label: string;
+  /**
+   * 1 = placeholder member: a person in the ledger with no login/device
+   * of their own yet (#34). Entries/budgets/goals can be attributed to
+   * them; claim-on-invite is #37. Owner is never a placeholder.
+   */
+  is_placeholder: 0 | 1;
   role: MemberRole;
   status: MemberStatus;
   /** Avatar colour from the member palette (src/utils/members.ts). */
