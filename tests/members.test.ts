@@ -254,15 +254,15 @@ describe('M1 backup compatibility', () => {
       tables: legacySnapshot(),
     };
     const validated = validateBackupPayload(JSON.parse(JSON.stringify(v1)));
-    assert.equal(validated.schema_version, 8);
+    assert.equal(validated.schema_version, 9);
     assert.equal(validated.tables.transactions[1].created_by, BASE_IDS.memberSecond);
     assert.equal(validated.tables.household_members[1].role, 'member');
   });
 
   it('rejects a future schema_version', () => {
     assert.throws(
-      () => validateBackupPayload({ schema_version: 9, tables: legacySnapshot() }),
-      /Unsupported backup schema_version 9/
+      () => validateBackupPayload({ schema_version: 10, tables: legacySnapshot() }),
+      /Unsupported backup schema_version 10/
     );
   });
 

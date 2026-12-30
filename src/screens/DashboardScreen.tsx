@@ -77,6 +77,7 @@ export function DashboardScreen({ onOpenSettings, onQuickAdd, onOpenLedgerCatego
     currencyCode,
     hasSampleData,
     clearSampleData,
+    can,
     getMemberLabel, getMemberColor,
   } = useAppData();
   const { colors } = useTheme();
@@ -183,6 +184,7 @@ export function DashboardScreen({ onOpenSettings, onQuickAdd, onOpenLedgerCatego
         <View style={styles.sampleBanner}>
           <Ionicons name="sparkles-outline" size={16} color={colors.warning} />
           <Text style={styles.sampleBannerText}>Showing sample data.</Text>
+          {can('manage_sample_data') ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Remove sample data"
@@ -191,6 +193,7 @@ export function DashboardScreen({ onOpenSettings, onQuickAdd, onOpenLedgerCatego
           >
             <Text style={styles.sampleClearText}>Remove</Text>
           </Pressable>
+          ) : null}
         </View>
       ) : null}
 

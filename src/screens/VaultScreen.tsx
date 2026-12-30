@@ -78,6 +78,7 @@ export function VaultScreen({
     updateAttachment,
     deleteAttachment,
     restoreAttachment,
+    canWriteActive,
     getMemberLabel, getMemberColor,
   } = useAppData();
   const { colors } = useTheme();
@@ -269,7 +270,7 @@ export function VaultScreen({
         subtitle="Policies and receipts, stored on this device"
         right={
           <View style={styles.headerActions}>
-            <Button label="Add" icon="add" accessibilityLabel="Add to vault" onPress={openAddModal} />
+            <Button label="Add" icon="add" accessibilityLabel="Add to vault" disabled={!canWriteActive} onPress={openAddModal} />
             <SettingsAvatarButton onPress={onOpenSettings} />
           </View>
         }
@@ -416,16 +417,19 @@ export function VaultScreen({
                     label="Attach file"
                     icon="attach-outline"
                     variant="ghost"
+                    disabled={!canWriteActive}
                     accessibilityLabel={`Attach a file to ${item.title}`}
                     onPress={() => setSelected(item)}
                   />
                 )}
-                <IconButton
-                  icon="trash-outline"
-                  label={`Delete ${item.title}`}
-                  color={colors.textMuted}
-                  onPress={() => void handleDelete(item)}
-                />
+                {canWriteActive ? (
+                  <IconButton
+                    icon="trash-outline"
+                    label={`Delete ${item.title}`}
+                    color={colors.textMuted}
+                    onPress={() => void handleDelete(item)}
+                  />
+                ) : null}
               </View>
             </Card>
           );
@@ -515,6 +519,7 @@ export function VaultScreen({
               label="Delete"
               variant="danger"
               icon="trash-outline"
+              disabled={!canWriteActive}
               accessibilityLabel={`Delete ${selectedLive.title}`}
               onPress={() => void handleDelete(selectedLive)}
             />

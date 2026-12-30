@@ -9,6 +9,8 @@
 | Hardcoded database or service-role credentials | Client code reads only `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY`. `service_role` keys are strictly forbidden in the mobile bundle. |
 | Malformed/tampered backup import | Encrypted archives must pass AES-GCM authentication (header + ciphertext) before decryption; then `validateBackupPayload()` strictly checks schema version, required tables, and all 6 sync metadata fields before any merge. Wrong password/tamper imports nothing. |
 | SQL injection | All SQLite queries use parameterized `?` bindings (never string concatenation of user input). |
+| A viewer (or member) changing data they should not | Capability matrix (#36, `src/utils/capabilities.ts`) enforced in both repositories on every write path incl. import/recurring confirm: viewer read-only incl. export, backup import + sample data owner/admin only, private records creator-only even for owner/admin. Local roles gate this device only — anyone who can unlock the app can switch the active member, so this is an accidental-edit/workflow guard, not account security, until invites + RLS (#23/#37). |
+| Audit log leaking finances | `audit_log` (#36) records actor, event kind, target member/workspace and a short detail (role names, export scope) — never entry titles, amounts or notes. Owner/admin of that workspace only can read it; append-only (no UI/repository update or delete, backup import union-merges, draft RLS has no update/delete policies). |
 
 ## 2. Biometric Lock (`expo-local-authentication`)
 - Implemented in [`src/services/biometricService.ts`](../src/services/biometricService.ts).

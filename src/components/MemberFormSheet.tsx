@@ -14,9 +14,9 @@ import { BottomSheet } from './Screen';
 import { useToast } from './Toast';
 
 const ROLE_HELP: Record<Exclude<MemberRole, 'owner'>, string> = {
-  admin: 'Can add and edit entries, and manage members on this device.',
-  member: 'Can add and edit entries.',
-  viewer: 'Can look, but cannot add or edit entries.',
+  admin: 'Can add and edit entries, manage members and this workspace, import backups, and see the activity log.',
+  member: 'Can add entries and edit shared entries. Cannot manage members, import backups, or see the activity log.',
+  viewer: 'Can look, but cannot add, edit, import or export anything.',
 };
 
 /**
@@ -35,7 +35,7 @@ export function MemberFormSheet({
   member?: HouseholdMember | null;
   onClose: () => void;
 }) {
-  const { addMember, updateMember } = useAppData();
+  const { addMember, updateMember, members } = useAppData();
   const styles = useThemedStyles(createStyles);
   const { showToast } = useToast();
   const [name, setName] = useState(member?.display_name ?? '');
@@ -44,6 +44,9 @@ export function MemberFormSheet({
   const [isPlaceholder, setIsPlaceholder] = useState(member ? member.is_placeholder === 1 : true);
   const [role, setRole] = useState<Exclude<MemberRole, 'owner'>>(
     member && member.role !== 'owner' ? member.role : 'member'
+  );
+  const [submitsTo, setSubmitsTo] = useState<string | null>(
+    member?.submits_to_member_id ?? null
   );
   const [touched, setTouched] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -60,6 +63,7 @@ export function MemberFormSheet({
         await updateMember(member.id, {
           display_name: name.trim(),
           member_label: memberLabel.trim(),
+          submits_to_member_id: submitsTo,
           ...(isOwner ? {} : { role, is_placeholder: isPlaceholder ? 1 : 0 }),
         });
         showToast({ message: 'Member updated.' });
@@ -67,6 +71,7 @@ export function MemberFormSheet({
         await addMember(name.trim(), role, {
           member_label: memberLabel.trim(),
           is_placeholder: isPlaceholder ? 1 : 0,
+          submits_to_member_id: submitsTo,
         });
         showToast({ message: `${name.trim()} added to this household on this device.` });
       }
@@ -139,6 +144,30 @@ export function MemberFormSheet({
           </Text>
         </>
       ) : null}
+      <Text style={styles.label}>Submits to (approver, optional)</Text>
+      <View style={styles.chipRow}>
+        <Chip
+          label="No approver"
+          selected={submitsTo === null}
+          accessibilityLabel="No approver"
+          onPress={() => setSubmitsTo(null)}
+        />
+        {members
+          .filter((m) => m.id !== member?.id)
+          .map((m) => (
+            <Chip
+              key={m.id}
+              label={m.display_name}
+              selected={submitsTo === m.id}
+              accessibilityLabel={`Submits to ${m.display_name}`}
+              onPress={() => setSubmitsTo(m.id)}
+            />
+          ))}
+      </View>
+      <Text style={styles.help}>
+        For teams: who this person&apos;s entries would go to for approval. Approval
+        itself is not available yet — this only records who approves whom.
+      </Text>
       <Text style={styles.label}>Role</Text>
       {isOwner ? (
         <Text style={styles.help}>

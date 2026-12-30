@@ -8,6 +8,7 @@ import {
   type MemberId,
   type MemberRole,
 } from '../types/domain';
+import { approverError, hasCapability } from './capabilities';
 
 /**
  * M1 N-member local model: pure member/role rules + legacy migration.
@@ -79,14 +80,18 @@ export function roleLabel(role: MemberRole): string {
   }
 }
 
-/** Viewers are read-only; owner/admin/member may add and edit entries. */
+/**
+ * Viewers are read-only; owner/admin/member may add and edit entries.
+ * Delegates to the #36 capability matrix (src/utils/capabilities.ts),
+ * the single source of truth both repositories enforce.
+ */
 export function canWrite(role: MemberRole | undefined): boolean {
-  return role === 'owner' || role === 'admin' || role === 'member';
+  return hasCapability(role, 'add_entry');
 }
 
 /** Only owner/admin manage members (add, rename, role, remove). */
 export function canManageMembers(role: MemberRole | undefined): boolean {
-  return role === 'owner' || role === 'admin';
+  return hasCapability(role, 'manage_members');
 }
 
 /** Deterministic palette colour for a member id (stable across devices). */
@@ -147,7 +152,9 @@ export function addMemberError(
   actorId: MemberId,
   name: string,
   role: MemberRole,
-  memberLabel = ''
+  memberLabel = '',
+  submitsToMemberId: MemberId | null = null,
+  newMemberId: MemberId = ''
 ): string | null {
   const actor = activeMembers(members).find((m) => m.id === actorId);
   if (!actor || !canManageMembers(actor.role)) {
@@ -159,14 +166,14 @@ export function addMemberError(
     return `Keep the label under ${MEMBER_LABEL_MAX_LENGTH} characters.`;
   }
   if (role === 'owner') return 'The household already has an owner.';
-  return null;
+  return approverError(members, newMemberId, submitsToMemberId, actor.household_id);
 }
 
 export function updateMemberError(
   members: HouseholdMember[],
   actorId: MemberId,
   memberId: MemberId,
-  patch: { display_name?: string; role?: MemberRole; member_label?: string; is_placeholder?: 0 | 1 }
+  patch: { display_name?: string; role?: MemberRole; member_label?: string; is_placeholder?: 0 | 1; submits_to_member_id?: MemberId | null }
 ): string | null {
   const actor = activeMembers(members).find((m) => m.id === actorId);
   if (!actor || !canManageMembers(actor.role)) {
@@ -195,6 +202,12 @@ export function updateMemberError(
     if (target.role !== 'owner' && patch.role === 'owner') {
       return 'The household already has an owner.';
     }
+  }
+  if (patch.submits_to_member_id !== undefined) {
+    const approver = approverError(
+      members, memberId, patch.submits_to_member_id, actor.household_id
+    );
+    if (approver) return approver;
   }
   return null;
 }
@@ -263,6 +276,11 @@ export function normalizeMemberRow(row: HouseholdMember): HouseholdMember {
     // #35: pre-workspace rows are their own person until linked.
     person_id:
       typeof raw.person_id === 'string' && raw.person_id ? raw.person_id : row.id,
+    // #36: approver pointer; older rows/backups (v1-v8) have none.
+    submits_to_member_id:
+      typeof raw.submits_to_member_id === 'string' && raw.submits_to_member_id
+        ? raw.submits_to_member_id
+        : null,
     is_placeholder:
       legacyRole(row.role) === 'owner' || typeof row.auth_user_id === 'string'
         ? 0
@@ -307,6 +325,7 @@ const SNAPSHOT_TABLES = [
   'goal_contributions',
   'wealth_items',
   'net_worth_snapshots',
+  'audit_log',
 ] as const;
 
 /**

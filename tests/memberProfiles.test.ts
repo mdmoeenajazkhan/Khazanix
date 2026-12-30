@@ -297,7 +297,7 @@ function snapshotWithMembers(): DatabaseSnapshot {
 describe('#34 backup v7 + older imports', () => {
   it('label, placeholder and status round-trip in a v7 backup', () => {
     const payload = buildBackupPayload(snapshotWithMembers());
-    assert.equal(payload.schema_version, 8);
+    assert.equal(payload.schema_version, 9);
     const validated = validateBackupPayload(JSON.parse(JSON.stringify(payload)));
     const byId = new Map(validated.tables.household_members.map((m) => [m.id, m]));
     assert.equal(byId.get(amma.id)?.member_label, 'Amma');
@@ -315,7 +315,7 @@ describe('#34 backup v7 + older imports', () => {
       delete m.is_placeholder;
     }
     const validated = validateBackupPayload(payload);
-    assert.equal(validated.schema_version, 8);
+    assert.equal(validated.schema_version, 9);
     const byId = new Map(validated.tables.household_members.map((m) => [m.id, m]));
     assert.equal(byId.get(amma.id)?.member_label, '');
     assert.equal(byId.get(amma.id)?.is_placeholder, 1);
@@ -368,7 +368,7 @@ describe('#34 schema v7 migration (node:sqlite)', () => {
     assert.throws(() =>
       ins(`UPDATE household_members SET is_placeholder = 2 WHERE id = 'm-amma'`)
     );
-    assert.equal(MIGRATIONS[MIGRATIONS.length - 1].version, 8);
+    assert.equal(MIGRATIONS[MIGRATIONS.length - 1].version, 9);
     db.close();
   });
 });

@@ -235,7 +235,7 @@ describe('#22 backup + schema v6', () => {
     assert.equal(sample.savings_goals.length, 1);
     assert.equal(sample.wealth_items.length, 2);
     const payload = buildBackupPayload({ ...base, ...sample });
-    assert.equal(payload.schema_version, 8);
+    assert.equal(payload.schema_version, 9);
     const validated = validateBackupPayload(JSON.parse(JSON.stringify(payload)));
     assert.equal(validated.tables.savings_goals.length, 1);
     assert.equal(validated.tables.goal_contributions.length, 1);
@@ -247,7 +247,7 @@ describe('#22 backup + schema v6', () => {
     }
     const imported = validateBackupPayload(v5);
     assert.deepEqual(imported.tables.savings_goals, []);
-    assert.equal(imported.schema_version, 8);
+    assert.equal(imported.schema_version, 9);
   });
   it('migration v6 creates goal/wealth tables with sync metadata (node:sqlite)', (t) => {
     let DatabaseSync: new (path: string) => {

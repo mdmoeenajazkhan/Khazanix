@@ -49,7 +49,7 @@ export function TransactionsScreen({
 }) {
   const {
     transactions, accounts, categories, scope, currencySymbol, currencyCode, templates,
-    getMemberLabel, getMemberColor, deleteTransaction, restoreTransaction,
+    getMemberLabel, getMemberColor, deleteTransaction, restoreTransaction, canWriteActive,
   } = useAppData();
   const { colors } = useTheme();
   const { showToast } = useToast();
@@ -326,6 +326,7 @@ export function TransactionsScreen({
             <Button
               label="Edit"
               icon="create-outline"
+              disabled={!canWriteActive}
               accessibilityLabel={`Edit ${menuTx.title}`}
               onPress={() => { setEditingTx(menuTx); setMenuTx(null); }}
             />
@@ -333,6 +334,7 @@ export function TransactionsScreen({
               label="Delete"
               variant="danger"
               icon="trash-outline"
+              disabled={!canWriteActive}
               accessibilityLabel={`Delete ${menuTx.title}`}
               onPress={() => handleDelete(menuTx)}
             />

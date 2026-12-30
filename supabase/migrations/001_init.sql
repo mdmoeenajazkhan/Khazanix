@@ -1,5 +1,5 @@
 -- Khazanix Supabase Schema Draft (Phase 2/3 Cloud Sync Migration)
--- Mirrors the local-first expo-sqlite schema in src/db/schema.ts (v8, #35 workspaces; ADR-003) and docs/SCHEMA.md.
+-- Mirrors the local-first expo-sqlite schema in src/db/schema.ts (v9, #35 workspaces ADR-003, #36 capabilities/audit/approver) and docs/SCHEMA.md.
 -- Apply via Supabase CLI (`supabase db push`) when enabling cloud sync.
 -- IMPORTANT: Never bypass Row-Level Security (RLS) from client apps.
 
@@ -46,7 +46,9 @@ create table if not exists public.household_members (
   status text not null default 'active' check (status in ('active', 'removed')),
   color text not null default '#0F766E',
   joined_at timestamptz not null default now(),
-  auth_user_id uuid references auth.users(id) on delete set null
+  auth_user_id uuid references auth.users(id) on delete set null,
+  -- #36 approver pointer (same workspace, no cycles; workflow is #38).
+  submits_to_member_id uuid references public.household_members(id) on delete set null
 );
 
 create table if not exists public.accounts (
@@ -266,6 +268,27 @@ create index if not exists idx_contributions_goal on public.goal_contributions (
 create index if not exists idx_wealth_household_updated on public.wealth_items (household_id, updated_at);
 create index if not exists idx_snapshots_scope_date on public.net_worth_snapshots (member_id, snapshot_date);
 
+-- #36 append-only audit log (created_by = actor; detail never carries
+-- entry titles/amounts). No update/delete RLS policies by design.
+create table if not exists public.audit_log (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households(id) on delete cascade,
+  created_by uuid not null,
+  updated_at timestamptz not null default now(),
+  is_deleted smallint not null default 0 check (is_deleted in (0, 1)),
+  visibility text not null default 'shared' check (visibility in ('shared', 'private')),
+  action text not null check (action in (
+    'member_added', 'member_role_changed', 'member_removed',
+    'member_approver_changed', 'workspace_created',
+    'workspace_archived', 'workspace_restored',
+    'backup_exported', 'backup_imported'
+  )),
+  target_type text not null check (target_type in ('member', 'workspace', 'backup')),
+  target_id uuid,
+  detail text
+);
+create index if not exists idx_audit_household_updated on public.audit_log (household_id, updated_at);
+
 
 -- =============================================================================
 -- Helper Functions for Row-Level Security (RLS)
@@ -302,6 +325,22 @@ as $$
   limit 1;
 $$;
 
+create or replace function public.current_member_role(target_household_id uuid)
+returns text
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select hm.role
+  from public.household_members hm
+  where hm.household_id = target_household_id
+    and hm.auth_user_id = auth.uid()
+    and hm.is_deleted = 0
+    and hm.status = 'active'
+  limit 1;
+$$;
+
 -- =============================================================================
 -- Enable RLS on ALL tables
 -- =============================================================================
@@ -319,6 +358,7 @@ alter table public.savings_goals enable row level security;
 alter table public.goal_contributions enable row level security;
 alter table public.wealth_items enable row level security;
 alter table public.net_worth_snapshots enable row level security;
+alter table public.audit_log enable row level security;
 
 -- Households: members can read; owner can update
 create policy "households_select_member"
@@ -605,3 +645,16 @@ create policy "net_worth_snapshots_update_member"
     and (visibility = 'shared' or created_by = public.current_member_id(household_id))
   )
   with check (public.is_household_member(household_id));
+
+-- audit_log (#36): owner/admin read; members append own actions only;
+-- deliberately no update/delete policies (append-only).
+create policy "audit_log_select_owner_admin"
+  on public.audit_log for select
+  using (public.current_member_role(household_id) in ('owner', 'admin'));
+create policy "audit_log_insert_own_action"
+  on public.audit_log for insert
+  with check (
+    public.is_household_member(household_id)
+    and created_by = public.current_member_id(household_id)
+    and is_deleted = 0
+  );

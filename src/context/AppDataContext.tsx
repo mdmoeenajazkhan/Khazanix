@@ -40,6 +40,7 @@ import {
   type MemberRole,
   type RecurringRenewal,
   type RecurringTemplate,
+  type AuditLogEntry,
   type Transaction,
   type WorkspaceType,
 } from '../types/domain';
@@ -51,6 +52,12 @@ import {
   canWrite,
   memberColorForId,
 } from '../utils/members';
+import { visibleAuditLog } from '../utils/audit';
+import {
+  hasCapability,
+  scopedRecordWriteError,
+  type CapabilityAction,
+} from '../utils/capabilities';
 import {
   canManageWorkspace,
   isArchivedWorkspace,
@@ -75,6 +82,7 @@ const EMPTY_SNAPSHOT: DatabaseSnapshot = {
   goal_contributions: [],
   wealth_items: [],
   net_worth_snapshots: [],
+  audit_log: [],
 };
 
 const DEFAULT_PREFS: DevicePreferences = {
@@ -118,6 +126,16 @@ interface AppDataContextValue {
   /** Viewer active member is read-only (local gating, not security). */
   canWriteActive: boolean;
   canManageMembersActive: boolean;
+  /** #36 capability matrix for the active member (archived = read-only). */
+  can: (action: CapabilityAction) => boolean;
+  /** Audit rows the active member may see here (owner/admin only, #36). */
+  auditLog: AuditLogEntry[];
+  /**
+   * May the active member change a household (null) or personal
+   * (member id) budget/goal/wealth record? Mirrors the repository
+   * scoped rule (#36): personal = own, or placeholder setup by admin.
+   */
+  canChangeScoped: (memberId: MemberId | null) => boolean;
   accounts: Account[];
   categories: Category[];
   transactions: Transaction[];
@@ -142,11 +160,21 @@ interface AppDataContextValue {
   addMember: (
     name: string,
     role: Exclude<MemberRole, 'owner'>,
-    options?: { member_label?: string; is_placeholder?: 0 | 1 }
+    options?: {
+      member_label?: string;
+      is_placeholder?: 0 | 1;
+      submits_to_member_id?: MemberId | null;
+    }
   ) => Promise<HouseholdMember>;
   updateMember: (
     id: MemberId,
-    patch: { display_name?: string; role?: MemberRole; member_label?: string; is_placeholder?: 0 | 1 }
+    patch: {
+      display_name?: string;
+      role?: MemberRole;
+      member_label?: string;
+      is_placeholder?: 0 | 1;
+      submits_to_member_id?: MemberId | null;
+    }
   ) => Promise<void>;
   removeMember: (id: MemberId) => Promise<void>;
   updateMemberName: (memberId: MemberId, displayName: string) => Promise<void>;
@@ -157,16 +185,16 @@ interface AppDataContextValue {
   importTransactions: (inputs: CreateTransactionInput[]) => Promise<Transaction[]>;
   /** Soft-delete a whole import batch (undo, #17); refreshes once. */
   deleteTransactions: (ids: string[]) => Promise<void>;
-  updateTransaction: (input: UpdateTransactionInput) => Promise<Transaction>;
+  updateTransaction: (input: Omit<UpdateTransactionInput, 'actorId'>) => Promise<Transaction>;
   deleteTransaction: (id: string) => Promise<void>;
   restoreTransaction: (id: string) => Promise<void>;
   createRenewal: (input: CreateRenewalInput) => Promise<RecurringRenewal>;
-  updateRenewal: (input: UpdateRenewalInput) => Promise<void>;
+  updateRenewal: (input: Omit<UpdateRenewalInput, 'actorId'>) => Promise<void>;
   markRenewalPaid: (options: MarkRenewalPaidOptions) => Promise<void>;
   deleteRenewal: (id: string) => Promise<void>;
   restoreRenewal: (id: string) => Promise<void>;
   createAttachment: (input: CreateAttachmentInput) => Promise<Attachment>;
-  updateAttachment: (input: UpdateAttachmentInput) => Promise<void>;
+  updateAttachment: (input: Omit<UpdateAttachmentInput, 'actorId'>) => Promise<void>;
   deleteAttachment: (id: string) => Promise<void>;
   restoreAttachment: (id: string) => Promise<void>;
   createBudget: (input: CreateBudgetInput) => Promise<CategoryBudget>;
@@ -194,6 +222,8 @@ interface AppDataContextValue {
   deleteSnapshot: (id: string) => Promise<void>;
   loadSampleData: () => Promise<void>;
   clearSampleData: () => Promise<void>;
+  /** Capability-check + audit an export before the file is written (#36). */
+  recordExport: (detail: string) => Promise<void>;
   importBackup: (
     payload: BackupPayload,
     targetWorkspaceId?: string
@@ -441,6 +471,20 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       canWriteActive: canWrite(activeMember?.role) && !isArchivedWorkspace(household),
       canManageMembersActive:
         canManageMembers(activeMember?.role) && !isArchivedWorkspace(household),
+      can: (action) =>
+        hasCapability(activeMember?.role, action) &&
+        // Archived workspace is read-only; restoring/archiving and
+        // reading the log stay available to owner/admin.
+        (!isArchivedWorkspace(household) ||
+          action === 'archive_workspace' ||
+          action === 'view_audit_log' ||
+          // Exporting an archived (read-only) workspace is a read.
+          action === 'export_backup'),
+      auditLog: visibleAuditLog(snapshot.audit_log ?? [], activeMember, activeWorkspaceId),
+      canChangeScoped: (memberId) =>
+        !isArchivedWorkspace(household) &&
+        !!activeMember &&
+        scopedRecordWriteError(members, activeMember.id, memberId, 'records') === null,
       accounts,
       categories,
       transactions,
@@ -474,6 +518,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
           role,
           member_label: options?.member_label,
           is_placeholder: options?.is_placeholder,
+          submits_to_member_id: options?.submits_to_member_id ?? null,
           actorId: activeMember?.id ?? prefs.active_member_id,
         });
         await refresh();
@@ -495,7 +540,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         await refresh();
       },
       updateMemberName: async (memberId, displayName) => {
-        await repository.updateMemberName(memberId, displayName);
+        await repository.updateMemberName(memberId, displayName, activeMember?.id ?? prefs.active_member_id);
         await refresh();
       },
       updatePreferences: async (patch) => {
@@ -507,82 +552,82 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         setPrefs(next);
       },
       createAccount: async (input) => {
-        const acc = await repository.createAccount(input);
+        const acc = await repository.createAccount({ ...input, actorId: activeMember?.id ?? prefs.active_member_id });
         await refresh();
         return acc;
       },
       createTransaction: async (input) => {
-        const tx = await repository.createTransaction(input);
+        const tx = await repository.createTransaction({ ...input, actorId: activeMember?.id ?? prefs.active_member_id });
         await refresh();
         return tx;
       },
       importTransactions: async (inputs) => {
         const created: Transaction[] = [];
         for (const input of inputs) {
-          created.push(await repository.createTransaction(input));
+          created.push(await repository.createTransaction({ ...input, actorId: activeMember?.id ?? prefs.active_member_id }));
         }
         await refresh();
         return created;
       },
       deleteTransactions: async (ids) => {
         for (const id of ids) {
-          await repository.softDeleteTransaction(id);
+          await repository.softDeleteTransaction(id, activeMember?.id ?? prefs.active_member_id);
         }
         await refresh();
       },
       updateTransaction: async (input) => {
-        const tx = await repository.updateTransaction(input);
+        const tx = await repository.updateTransaction({ ...input, actorId: activeMember?.id ?? prefs.active_member_id });
         await refresh();
         return tx;
       },
       deleteTransaction: async (id) => {
-        await repository.softDeleteTransaction(id);
+        await repository.softDeleteTransaction(id, activeMember?.id ?? prefs.active_member_id);
         await refresh();
       },
       restoreTransaction: async (id) => {
-        await repository.restoreTransaction(id);
+        await repository.restoreTransaction(id, activeMember?.id ?? prefs.active_member_id);
         await refresh();
       },
       createRenewal: async (input) => {
-        const renewal = await repository.createRenewal(input);
+        const renewal = await repository.createRenewal({ ...input, actorId: activeMember?.id ?? prefs.active_member_id });
         await refresh();
         return renewal;
       },
       markRenewalPaid: async (options) => {
-        await repository.markRenewalPaid(options);
+        await repository.markRenewalPaid({ ...options, actorId: activeMember?.id ?? prefs.active_member_id });
         await refresh();
       },
       deleteRenewal: async (id) => {
-        await repository.softDeleteRenewal(id);
+        await repository.softDeleteRenewal(id, activeMember?.id ?? prefs.active_member_id);
         await refresh();
       },
       updateRenewal: async (input) => {
-        await repository.updateRenewal(input);
+        await repository.updateRenewal({ ...input, actorId: activeMember?.id ?? prefs.active_member_id });
         await refresh();
       },
       restoreRenewal: async (id) => {
-        await repository.restoreRenewal(id);
+        await repository.restoreRenewal(id, activeMember?.id ?? prefs.active_member_id);
         await refresh();
       },
       createAttachment: async (input) => {
-        const att = await repository.createAttachment(input);
+        const att = await repository.createAttachment({ ...input, actorId: activeMember?.id ?? prefs.active_member_id });
         await refresh();
         return att;
       },
       deleteAttachment: async (id) => {
-        await repository.softDeleteAttachment(id);
+        await repository.softDeleteAttachment(id, activeMember?.id ?? prefs.active_member_id);
         await refresh();
       },
       updateAttachment: async (input) => {
-        await repository.updateAttachment(input);
+        await repository.updateAttachment({ ...input, actorId: activeMember?.id ?? prefs.active_member_id });
         await refresh();
       },
       restoreAttachment: async (id) => {
-        await repository.restoreAttachment(id);
+        await repository.restoreAttachment(id, activeMember?.id ?? prefs.active_member_id);
         await refresh();
       },
       createBudget: async (input) => {
-        const budget = await repository.createBudget(input);
+        const budget = await repository.createBudget({ ...input, actorId: activeMember?.id ?? prefs.active_member_id });
         await refresh();
         return budget;
       },
@@ -598,8 +643,8 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         await repository.restoreBudget(id, activeMember?.id ?? prefs.active_member_id);
         await refresh();
       },
-      createTemplate: async (input) => { const x = await repository.createTemplate(input); await refresh(); return x; },
-      updateTemplate: async (id, input) => { await repository.updateTemplate(id, input); await refresh(); },
+      createTemplate: async (input) => { const x = await repository.createTemplate({ ...input, actorId: activeMember?.id ?? prefs.active_member_id }); await refresh(); return x; },
+      updateTemplate: async (id, input) => { await repository.updateTemplate(id, { ...input, actorId: activeMember?.id ?? prefs.active_member_id }); await refresh(); },
       deleteTemplate: async (id) => { await repository.softDeleteTemplate(id, activeMember?.id ?? prefs.active_member_id); await refresh(); },
       restoreTemplate: async (id) => { await repository.restoreTemplate(id, activeMember?.id ?? prefs.active_member_id); await refresh(); },
       confirmTemplate: async (id) => {
@@ -612,31 +657,39 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         await repository.skipTemplate(id, activeMember?.id ?? prefs.active_member_id, todayIsoDate());
         await refresh();
       },
-      createGoal: async (input) => { const x = await repository.createGoal(input); await refresh(); return x; },
-      updateGoal: async (input) => { await repository.updateGoal(input); await refresh(); },
+      createGoal: async (input) => { const x = await repository.createGoal({ ...input, actorId: activeMember?.id ?? prefs.active_member_id }); await refresh(); return x; },
+      updateGoal: async (input) => { await repository.updateGoal({ ...input, actorId: activeMember?.id ?? prefs.active_member_id }); await refresh(); },
       deleteGoal: async (id) => { await repository.softDeleteGoal(id, activeMember?.id ?? prefs.active_member_id); await refresh(); },
       restoreGoal: async (id) => { await repository.restoreGoal(id, activeMember?.id ?? prefs.active_member_id); await refresh(); },
-      addContribution: async (input) => { const x = await repository.addContribution(input); await refresh(); return x; },
+      addContribution: async (input) => { const x = await repository.addContribution({ ...input, actorId: activeMember?.id ?? prefs.active_member_id }); await refresh(); return x; },
       deleteContribution: async (id) => { await repository.softDeleteContribution(id, activeMember?.id ?? prefs.active_member_id); await refresh(); },
       restoreContribution: async (id) => { await repository.restoreContribution(id, activeMember?.id ?? prefs.active_member_id); await refresh(); },
-      createWealthItem: async (input) => { const x = await repository.createWealthItem(input); await refresh(); return x; },
-      updateWealthItem: async (id, input) => { await repository.updateWealthItem(id, input); await refresh(); },
+      createWealthItem: async (input) => { const x = await repository.createWealthItem({ ...input, actorId: activeMember?.id ?? prefs.active_member_id }); await refresh(); return x; },
+      updateWealthItem: async (id, input) => { await repository.updateWealthItem(id, { ...input, actorId: activeMember?.id ?? prefs.active_member_id }); await refresh(); },
       deleteWealthItem: async (id) => { await repository.softDeleteWealthItem(id, activeMember?.id ?? prefs.active_member_id); await refresh(); },
       restoreWealthItem: async (id) => { await repository.restoreWealthItem(id, activeMember?.id ?? prefs.active_member_id); await refresh(); },
-      saveNetWorthSnapshot: async (input) => { const x = await repository.saveNetWorthSnapshot(input); await refresh(); return x; },
+      saveNetWorthSnapshot: async (input) => { const x = await repository.saveNetWorthSnapshot({ ...input, actorId: activeMember?.id ?? prefs.active_member_id }); await refresh(); return x; },
       deleteSnapshot: async (id) => { await repository.softDeleteSnapshot(id, activeMember?.id ?? prefs.active_member_id); await refresh(); },
       loadSampleData: async () => {
-        await repository.loadSampleData();
+        await repository.loadSampleData(activeMember?.id ?? prefs.active_member_id);
         await refresh();
       },
       clearSampleData: async () => {
-        await repository.clearSampleData();
+        await repository.clearSampleData(activeMember?.id ?? prefs.active_member_id);
+        await refresh();
+      },
+      recordExport: async (detail) => {
+        await repository.recordExport({
+          actorId: activeMember?.id ?? prefs.active_member_id,
+          detail,
+        });
         await refresh();
       },
       importBackup: async (payload, targetWorkspaceId) => {
         const result = await repository.importBackup(
           payload,
-          targetWorkspaceId ?? activeWorkspaceId
+          targetWorkspaceId ?? activeWorkspaceId,
+          activeMember?.id ?? prefs.active_member_id
         );
         await refresh();
         return result;

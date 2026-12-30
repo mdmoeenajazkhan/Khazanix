@@ -1,8 +1,8 @@
 # Database Schema — Khazanix
 
 This document is the source of truth for parity between:
-- **Local SQLite:** [`src/db/schema.ts`](../src/db/schema.ts) (`expo-sqlite`, version `8` — #35 workspaces (ADR-003); v7 #34 member profiles; v6 #22 goals/wealth/snapshots; v5 #20 tags/splits/recurring templates; v4 #18 category budgets; v3 was #19 reminder opt-out + vault expiry, v2 M1 N-member local model, v1 the fixed `me`/`spouse` schema)
-- **Cloud PostgreSQL + RLS Draft:** [`supabase/migrations/001_init.sql`](../supabase/migrations/001_init.sql) + [`002_member_profiles.sql`](../supabase/migrations/002_member_profiles.sql) + [`003_workspaces.sql`](../supabase/migrations/003_workspaces.sql) (draft only, not applied; member-UUID `created_by`, RLS by membership in the row's workspace)
+- **Local SQLite:** [`src/db/schema.ts`](../src/db/schema.ts) (`expo-sqlite`, version `9` — #36 capabilities/audit/approver; v8 #35 workspaces (ADR-003); v7 #34 member profiles; v6 #22 goals/wealth/snapshots; v5 #20 tags/splits/recurring templates; v4 #18 category budgets; v3 was #19 reminder opt-out + vault expiry, v2 M1 N-member local model, v1 the fixed `me`/`spouse` schema)
+- **Cloud PostgreSQL + RLS Draft:** [`supabase/migrations/001_init.sql`](../supabase/migrations/001_init.sql) + [`002_member_profiles.sql`](../supabase/migrations/002_member_profiles.sql) + [`003_workspaces.sql`](../supabase/migrations/003_workspaces.sql) + [`004_capabilities_audit_approver.sql`](../supabase/migrations/004_capabilities_audit_approver.sql) (draft only, not applied; member-UUID `created_by`, RLS by membership in the row's workspace)
 
 ## Shared Sync Metadata Columns (Required on Every Table)
 | Column | SQLite Type | Postgres Type | Constraints / Default |
@@ -54,15 +54,16 @@ the same person can be owner in Home and viewer in Parents. Removed members are 
 - `joined_at` (`TEXT`, NOT NULL, ISO UTC)
 - `person_id` (`TEXT`/`uuid`, schema v8/#35 — person identity across workspaces; memberships of the same person share it, placeholder people get their own; existing members migrate to `person_id = id`)
 - `auth_user_id` (`TEXT`/`uuid`, nullable — future Supabase Auth link, M2; always NULL in M1)
+- `submits_to_member_id` (`TEXT`/`uuid`, nullable FK → `household_members.id`, schema v9/#36 — approver pointer: the member in the **same workspace** this member submits to; owner/admin set it in the member form, validated same-workspace, not self, no cycles, cleared when the approver is removed; no approval workflow reads it yet — that is #38)
 
 Migration v2 rebuilds all 7 tables dropping the v1 `('me', 'spouse')` CHECKs,
 rewrites `created_by` `me` → owner member id / `spouse` → second member id,
 and maps role `partner` → `member` (D-4: the former fixed spouse is a normal
 member). Web `localStorage` snapshots and v1 JSON backups migrate the same
-way (`src/utils/members.ts`); backup `schema_version` is now `8` (#35), v1–v7 imports
+way (`src/utils/members.ts`); backup `schema_version` is now `9` (#36), v1–v8 imports
 still accepted (older backups import with no budgets/templates/goals/wealth, no
-tags/splits, and an empty `member_label`; placeholder defaults to owner/auth-linked
-= 0, anyone else = 1). Backup export defaults to **all workspaces** with a
+tags/splits, an empty `member_label`, an empty audit log and no approver;
+placeholder defaults to owner/auth-linked = 0, anyone else = 1). Backup export defaults to **all workspaces** with a
 this-workspace-only option (`scope` in the payload); an all-workspaces backup
 restores workspaces as exported, while a single-workspace/legacy backup imports
 into the workspace chosen at import time with deterministically re-derived ids
@@ -202,6 +203,57 @@ an as-of date — no live prices, no broker/bank login.
   `liabilities_total`, `net_worth`, `breakdown` (JSON
   account/card/manual split), `is_sample`. History/delta is per scope.
 
+### 12. `audit_log` (#36, schema v9)
+Append-only activity log per workspace: member added / role changed /
+removed / approver changed, workspace created / archived / restored,
+backup exported / imported. Full sync metadata (`created_by` = the
+actor). Owner/admin of that workspace can read it in Settings → Activity
+log; there is **no update or delete path** in the UI or repository API,
+backup import merges it by union (history can be added, never rewritten
+or removed, tombstones ignored), and the Supabase draft has no
+update/delete RLS policies. Privacy: a row records actor, event kind,
+target member/workspace id and a short `detail` (role names, export
+scope) — never entry titles, amounts, notes or account details.
+- `action` (`CHECK IN ('member_added', 'member_role_changed', 'member_removed', 'member_approver_changed', 'workspace_created', 'workspace_archived', 'workspace_restored', 'backup_exported', 'backup_imported')`)
+- `target_type` (`CHECK IN ('member', 'workspace', 'backup')`), `target_id` (nullable), `detail` (nullable, short)
+
+## Capability matrix (#36)
+Single source of truth: `src/utils/capabilities.ts`, enforced in **both
+repositories** on every write path (including CSV/backup import and
+recurring confirm) and mirrored in the UI (hide/disable + plain reason).
+Local roles gate this device only — anyone who can unlock the app can
+switch the active member; accounts + RLS (#23/#37) will mirror this
+matrix server-side. Archived workspaces are read-only for everyone
+(restore + reading the log excepted).
+
+| Action | Owner | Admin | Member | Viewer |
+|---|---|---|---|---|
+| Add entry (incl. capture, recurring confirm) | ✓ | ✓ | ✓ | — |
+| Edit/delete own entry | ✓ | ✓ | ✓ | — |
+| Edit/delete someone else's **shared** entry | ✓ | ✓ | ✓ | — |
+| Edit/delete someone else's **private** entry | — | — | — | — |
+| Export backup / CSV | ✓ | ✓ | ✓ | — |
+| Import entries (CSV) | ✓ | ✓ | ✓ | — |
+| Import backup | ✓ | ✓ | — | — |
+| Manage members (add/role/remove/approver) | ✓ | ✓ | — | — |
+| Manage workspace (create/rename/currency) | ✓ | ✓ | — | — |
+| Archive/restore workspace | ✓ | ✓ | — | — |
+| Budgets/goals (household + own personal) | ✓ | ✓ | ✓ | — |
+| Personal budget/goal for a placeholder | ✓ | ✓ | — | — |
+| Personal budget/goal for another app user | — | — | — | — |
+| Load/clear sample data | ✓ | ✓ | — | — |
+| View activity log | ✓ | ✓ | — | — |
+| Approve entries (groundwork; workflow #38) | ✓ | ✓ | — | — |
+| Transfer ownership (groundwork; lifecycle #40) | ✓ | — | — | — |
+
+Pre-#36 behaviour audit: shared-entry editing by any non-viewer and
+member-managed household budgets/goals are preserved (household flow).
+Narrowed deliberately: private rows are now creator-only in the
+repository too (edit/delete previously took no actor), personal budgets
+follow the personal-goals rule, and export/backup-import/sample-data —
+previously ungated, so a viewer could import a backup over the
+household — now need a writing role / owner-admin respectively.
+
 ## Indexes
 - `(household_id, updated_at)` on all syncable domain tables for delta queries.
 - `(household_id, occurred_at DESC)` and `(trip_tag)` on `transactions`.
@@ -213,6 +265,7 @@ an as-of date — no live prices, no broker/bank login.
 - `(household_id, updated_at)` on `savings_goals`/`wealth_items`.
 - `(goal_id, occurred_at DESC)` on `goal_contributions`.
 - `(member_id, snapshot_date)` on `net_worth_snapshots`.
+- `(household_id, updated_at)` on `audit_log` (v9).
 
 ## Note on Local Device Preferences
 Device-only flags (`last_used_account_id`, `active_member_id`, `active_workspace_id`, `active_member_by_workspace`, `biometric_lock_enabled`, `has_initialized_seed`, `has_completed_onboarding`, `theme_preference`, `category_rules` keyed by workspace, `reminders_enabled`, `last_backup_at`) are stored in `expo-sqlite/kv-store` (not a synced domain table). `active_member_id` is who is holding this device in the active workspace, not an identity; legacy `active_member_key` (`me`/`spouse`) migrates on read, and pre-#35 prefs default to the first workspace.

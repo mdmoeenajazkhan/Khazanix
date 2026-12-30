@@ -258,6 +258,11 @@ describe('#35 migration: single household -> first workspace (lossless)', () => 
     const { snapshot, changed } = normalizeSnapshotWorkspaces(v7);
     assert.equal(changed, true);
     for (const [table, rows] of Object.entries(snapshot)) {
+      // #36: a pre-v9 snapshot gains an empty audit_log, nothing else.
+      if (table === 'audit_log') {
+        assert.deepEqual(rows, []);
+        continue;
+      }
       assert.equal((rows as unknown[]).length, countsBefore[table], table);
       assert.deepEqual(
         (rows as { id: string }[]).map((r) => r.id).sort(),
@@ -341,7 +346,7 @@ describe('#35 migration: single household -> first workspace (lossless)', () => 
     assert.throws(() =>
       ins(`UPDATE households SET status = 'deleted' WHERE id = 'local-household'`)
     );
-    assert.equal(MIGRATIONS[MIGRATIONS.length - 1].version, 8);
+    assert.equal(MIGRATIONS[MIGRATIONS.length - 1].version, 9);
     db.close();
   });
 });
@@ -657,7 +662,7 @@ describe('#35 backup scope + import targeting', () => {
 
   it('export all vs one workspace; v8 round-trip validates', () => {
     const all = buildBackupPayload(snap, '0.2.0', HOME, 'all');
-    assert.equal(all.schema_version, 8);
+    assert.equal(all.schema_version, 9);
     assert.equal(all.scope, 'all');
     assert.equal(all.tables.households.length, 2);
     const one = buildBackupPayload(snap, '0.2.0', PARENTS, 'workspace');
@@ -669,7 +674,7 @@ describe('#35 backup scope + import targeting', () => {
       )
     );
     const validated = validateBackupPayload(JSON.parse(JSON.stringify(all)));
-    assert.equal(validated.schema_version, 8);
+    assert.equal(validated.schema_version, 9);
     assert.equal(validated.tables.transactions.length, 3);
   });
 
@@ -701,7 +706,7 @@ describe('#35 backup scope + import targeting', () => {
       },
     };
     const validated = validateBackupPayload(JSON.parse(JSON.stringify(legacy)));
-    assert.equal(validated.schema_version, 8);
+    assert.equal(validated.schema_version, 9);
     assert.equal(validated.tables.households[0].workspace_type, 'household');
 
     const prepared = prepareBackupImportTables({

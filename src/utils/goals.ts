@@ -7,7 +7,7 @@ import {
   formatShortDate, parseIsoDateLocal, todayIsoDate,
 } from './finance';
 import { categoryAmounts, normalizeTags } from './ledger';
-import { authorWriteError, canManageMembers, isPlaceholderMember } from './members';
+import { scopedRecordWriteError } from './capabilities';
 
 /**
  * Goals + manual net worth + FY tax summary (#22).
@@ -44,27 +44,11 @@ export function snapshotsForScope(rows: NetWorthSnapshot[], scope: FilterScope):
     .sort((a, b) => a.snapshot_date.localeCompare(b.snapshot_date) || a.updated_at.localeCompare(b.updated_at));
 }
 
-/** Write guard shared by goals/wealth/snapshots: viewer read-only; personal = own member only. */
+/** Write guard shared by goals/wealth/snapshots: capability matrix (#36). */
 export function scopedWriteError(
   members: HouseholdMember[], actorId: MemberId, memberId: MemberId | null, noun: string
 ): string | null {
-  const author = authorWriteError(members, actorId);
-  if (author) return author;
-  if (memberId !== null && memberId !== actorId) {
-    // #34: a placeholder member has no login yet, so the owner/admin who
-    // keeps their records may set up personal goals for them. A member
-    // who uses the app keeps sole control of their personal records.
-    const actor = members.find((m) => m.id === actorId);
-    const target = members.find((m) => m.id === memberId && m.is_deleted === 0 && m.status === 'active');
-    // #35: a personal record can never point at another workspace's member.
-    if (target && actor && target.household_id !== actor.household_id) {
-      return `That member is not in this workspace.`;
-    }
-    if (!(target && isPlaceholderMember(target) && canManageMembers(actor?.role))) {
-      return `Only that member can change their personal ${noun}.`;
-    }
-  }
-  return null;
+  return scopedRecordWriteError(members, actorId, memberId, noun);
 }
 export function goalWriteError(
   members: HouseholdMember[], actorId: MemberId,

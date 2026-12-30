@@ -127,6 +127,7 @@ export function buildBaseCatalog(timestamp: string = nowIsoUtc()): Pick<
       color: '#96600F',
       joined_at: timestamp,
       auth_user_id: null,
+      submits_to_member_id: null,
     },
   ];
 
@@ -295,6 +296,7 @@ export function buildSampleSecondMember(
     color: '#0F766E',
     joined_at: timestamp,
     auth_user_id: null,
+    submits_to_member_id: null,
   };
 }
 
