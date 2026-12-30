@@ -222,6 +222,10 @@ const SNAPSHOT_TABLES = [
   'attachments',
   'category_budgets',
   'recurring_templates',
+  'savings_goals',
+  'goal_contributions',
+  'wealth_items',
+  'net_worth_snapshots',
 ] as const;
 
 /**

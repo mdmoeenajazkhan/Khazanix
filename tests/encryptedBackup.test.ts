@@ -30,6 +30,10 @@ describe('encrypted backup (#21)', () => {
       attachments: [],
       category_budgets: [],
       recurring_templates: [],
+      savings_goals: [],
+      goal_contributions: [],
+      wealth_items: [],
+      net_worth_snapshots: [],
     },
     '0.2.0'
   );

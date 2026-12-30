@@ -6,6 +6,10 @@ import {
   type BackupPayload,
   type CategoryBudget,
   type DatabaseSnapshot,
+  type GoalContribution,
+  type NetWorthSnapshot,
+  type SavingsGoal,
+  type WealthItem,
   type DevicePreferences,
   type HouseholdMember,
   type MemberId,
@@ -33,6 +37,7 @@ import {
   applyRenewalUpdate,
   applyTransactionRestore,
   applyTransactionUpdate,
+  todayIsoDate,
 } from '../utils/finance';
 import {
   resolveOnboardingFlag,
@@ -40,6 +45,7 @@ import {
   sampleAccountsToReflag,
 } from '../utils/onboarding';
 import { nextTemplateDue, normalizeTags, splitError } from '../utils/ledger';
+import { goalWriteError, scopedWriteError, wealthWriteError } from '../utils/goals';
 import { normalizeThemePreference } from '../utils/themePreference';
 import { generateId } from '../utils/id';
 import { createSyncMetadata, mergeRecordsLww, nowIsoUtc } from '../utils/sync';
@@ -50,8 +56,13 @@ import type {
   CreateRenewalInput,
   CreateTransactionInput,
   KhazanixRepository,
+  ContributionInput,
+  GoalInput,
   MarkRenewalPaidOptions,
+  SnapshotInput,
   TemplateInput,
+  UpdateGoalInput,
+  WealthInput,
   UpdateAttachmentInput,
   UpdateBudgetInput,
   UpdateRenewalInput,
@@ -119,6 +130,10 @@ export class WebKhazanixRepository implements KhazanixRepository {
         this.snapshot = migrated.snapshot;
         if (!Array.isArray(this.snapshot.category_budgets)) this.snapshot.category_budgets = [];
         if (!Array.isArray(this.snapshot.recurring_templates)) this.snapshot.recurring_templates = [];
+        if (!Array.isArray(this.snapshot.savings_goals)) this.snapshot.savings_goals = [];
+        if (!Array.isArray(this.snapshot.goal_contributions)) this.snapshot.goal_contributions = [];
+        if (!Array.isArray(this.snapshot.wealth_items)) this.snapshot.wealth_items = [];
+        if (!Array.isArray(this.snapshot.net_worth_snapshots)) this.snapshot.net_worth_snapshots = [];
         let migrationDirty = migrated.changed;
         // Catalog additions reach existing installs, idempotently (UI-3).
         const merged = mergeBaseCategories(this.snapshot.categories);
@@ -146,6 +161,10 @@ export class WebKhazanixRepository implements KhazanixRepository {
       attachments: [],
       category_budgets: [],
       recurring_templates: [],
+      savings_goals: [],
+      goal_contributions: [],
+      wealth_items: [],
+      net_worth_snapshots: [],
     };
     this.persist();
     return this.snapshot;
@@ -195,6 +214,10 @@ export class WebKhazanixRepository implements KhazanixRepository {
       attachments: [...snap.attachments].sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
       category_budgets: [...(snap.category_budgets ?? [])].sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
       recurring_templates: [...(snap.recurring_templates ?? [])].sort((a, b) => a.next_due_date.localeCompare(b.next_due_date)),
+      savings_goals: [...(snap.savings_goals ?? [])],
+      goal_contributions: [...(snap.goal_contributions ?? [])],
+      wealth_items: [...(snap.wealth_items ?? [])],
+      net_worth_snapshots: [...(snap.net_worth_snapshots ?? [])],
     };
   }
 
@@ -712,6 +735,129 @@ export class WebKhazanixRepository implements KhazanixRepository {
     t.next_due_date = nextTemplateDue(t, todayIso); t.updated_at = nowIsoUtc(); this.persist();
   }
 
+  async createGoal(input: GoalInput): Promise<SavingsGoal> {
+    const snap = this.ensureSnapshot();
+    const error = goalWriteError(snap.household_members, input.created_by, input);
+    if (error) throw new Error(error);
+    const record: SavingsGoal = {
+      ...createSyncMetadata({ id: generateId(), created_by: input.created_by,
+        visibility: input.member_id === null ? 'shared' : 'private' }),
+      name: input.name.trim(), icon: input.icon ?? 'flag-outline',
+      target_amount: Math.abs(input.target_amount), target_date: input.target_date ?? null,
+      member_id: input.member_id, status: 'active', started_at: todayIsoDate(),
+      completed_at: null, notes: input.notes?.trim() || null, is_sample: 0,
+    };
+    snap.savings_goals.push(record); this.persist(); return record;
+  }
+  async updateGoal(input: UpdateGoalInput): Promise<SavingsGoal> {
+    const snap = this.ensureSnapshot();
+    const i = snap.savings_goals.findIndex((g) => g.id === input.id);
+    if (i < 0) throw new Error('Goal not found.');
+    const existing = snap.savings_goals[i];
+    // Scope (member_id) never changes after creation: contributions carry
+    // the goal's visibility, so moving scope would leak or hide them.
+    const error = goalWriteError(snap.household_members, input.created_by,
+      { ...input, member_id: existing.member_id });
+    if (error) throw new Error(error);
+    const status = input.status ?? existing.status;
+    const updated: SavingsGoal = { ...existing,
+      name: input.name.trim(), icon: input.icon ?? existing.icon,
+      target_amount: Math.abs(input.target_amount), target_date: input.target_date ?? null,
+      status, completed_at: status === 'completed' ? (existing.completed_at ?? todayIsoDate()) : null,
+      notes: input.notes?.trim() || null, updated_at: nowIsoUtc() };
+    snap.savings_goals[i] = updated; this.persist(); return updated;
+  }
+  async softDeleteGoal(id: string, actorId: MemberId): Promise<void> {
+    this.assertCanAuthor(actorId);
+    const g = this.ensureSnapshot().savings_goals.find((x) => x.id === id);
+    if (g) { g.is_deleted = 1; g.updated_at = nowIsoUtc(); this.persist(); }
+  }
+  async restoreGoal(id: string, actorId: MemberId): Promise<void> {
+    this.assertCanAuthor(actorId);
+    const g = this.ensureSnapshot().savings_goals.find((x) => x.id === id);
+    if (g) { g.is_deleted = 0; g.updated_at = nowIsoUtc(); this.persist(); }
+  }
+  async addContribution(input: ContributionInput): Promise<GoalContribution> {
+    const snap = this.ensureSnapshot();
+    const goal = snap.savings_goals.find((g) => g.id === input.goal_id && g.is_deleted === 0);
+    if (!goal) throw new Error('Goal not found.');
+    const error = scopedWriteError(snap.household_members, input.created_by, goal.member_id, 'goals');
+    if (error) throw new Error(error);
+    if (!input.amount) throw new Error('Enter an amount above 0.');
+    const record: GoalContribution = {
+      ...createSyncMetadata({ id: generateId(), created_by: input.created_by, visibility: goal.visibility }),
+      goal_id: goal.id, amount: input.amount, occurred_at: input.occurred_at,
+      note: input.note?.trim() || null, transaction_id: input.transaction_id ?? null, is_sample: 0,
+    };
+    snap.goal_contributions.push(record); this.persist(); return record;
+  }
+  async softDeleteContribution(id: string, actorId: MemberId): Promise<void> {
+    this.assertCanAuthor(actorId);
+    const c = this.ensureSnapshot().goal_contributions.find((x) => x.id === id);
+    if (c) { c.is_deleted = 1; c.updated_at = nowIsoUtc(); this.persist(); }
+  }
+  async restoreContribution(id: string, actorId: MemberId): Promise<void> {
+    this.assertCanAuthor(actorId);
+    const c = this.ensureSnapshot().goal_contributions.find((x) => x.id === id);
+    if (c) { c.is_deleted = 0; c.updated_at = nowIsoUtc(); this.persist(); }
+  }
+  async createWealthItem(input: WealthInput): Promise<WealthItem> {
+    const snap = this.ensureSnapshot();
+    const error = wealthWriteError(snap.household_members, input.created_by, input);
+    if (error) throw new Error(error);
+    const record: WealthItem = {
+      ...createSyncMetadata({ id: generateId(), created_by: input.created_by,
+        visibility: input.member_id === null ? 'shared' : 'private' }),
+      name: input.name.trim(), kind: input.kind, category: input.category,
+      member_id: input.member_id, value: Math.abs(input.value),
+      as_of_date: input.as_of_date, notes: input.notes?.trim() || null, is_sample: 0,
+    };
+    snap.wealth_items.push(record); this.persist(); return record;
+  }
+  async updateWealthItem(id: string, input: WealthInput): Promise<WealthItem> {
+    const snap = this.ensureSnapshot();
+    const i = snap.wealth_items.findIndex((x) => x.id === id);
+    if (i < 0) throw new Error('Entry not found.');
+    const existing = snap.wealth_items[i];
+    const error = wealthWriteError(snap.household_members, input.created_by,
+      { ...input, member_id: existing.member_id });
+    if (error) throw new Error(error);
+    const updated: WealthItem = { ...existing,
+      name: input.name.trim(), kind: input.kind, category: input.category,
+      value: Math.abs(input.value), as_of_date: input.as_of_date,
+      notes: input.notes?.trim() || null, updated_at: nowIsoUtc() };
+    snap.wealth_items[i] = updated; this.persist(); return updated;
+  }
+  async softDeleteWealthItem(id: string, actorId: MemberId): Promise<void> {
+    this.assertCanAuthor(actorId);
+    const w = this.ensureSnapshot().wealth_items.find((x) => x.id === id);
+    if (w) { w.is_deleted = 1; w.updated_at = nowIsoUtc(); this.persist(); }
+  }
+  async restoreWealthItem(id: string, actorId: MemberId): Promise<void> {
+    this.assertCanAuthor(actorId);
+    const w = this.ensureSnapshot().wealth_items.find((x) => x.id === id);
+    if (w) { w.is_deleted = 0; w.updated_at = nowIsoUtc(); this.persist(); }
+  }
+  async saveNetWorthSnapshot(input: SnapshotInput): Promise<NetWorthSnapshot> {
+    const snap = this.ensureSnapshot();
+    const error = scopedWriteError(snap.household_members, input.created_by, input.member_id, 'snapshots');
+    if (error) throw new Error(error);
+    const record: NetWorthSnapshot = {
+      ...createSyncMetadata({ id: generateId(), created_by: input.created_by,
+        visibility: input.member_id === null ? 'shared' : 'private' }),
+      member_id: input.member_id, snapshot_date: input.snapshot_date,
+      assets_total: input.assets_total, liabilities_total: input.liabilities_total,
+      net_worth: input.assets_total - input.liabilities_total,
+      breakdown: input.breakdown, is_sample: 0,
+    };
+    snap.net_worth_snapshots.push(record); this.persist(); return record;
+  }
+  async softDeleteSnapshot(id: string, actorId: MemberId): Promise<void> {
+    this.assertCanAuthor(actorId);
+    const r = this.ensureSnapshot().net_worth_snapshots.find((x) => x.id === id);
+    if (r) { r.is_deleted = 1; r.updated_at = nowIsoUtc(); this.persist(); }
+  }
+
   async loadSampleData(): Promise<void> {
     const snap = this.ensureSnapshot();
     // Demo entries need a second member: reuse an existing non-owner, or
@@ -743,6 +889,9 @@ export class WebKhazanixRepository implements KhazanixRepository {
     snap.attachments = mergeRecordsLww(snap.attachments, sample.attachments);
     snap.category_budgets = mergeRecordsLww(snap.category_budgets, sample.category_budgets);
     snap.recurring_templates = mergeRecordsLww(snap.recurring_templates, sample.recurring_templates ?? []);
+    snap.savings_goals = mergeRecordsLww(snap.savings_goals, sample.savings_goals ?? []);
+    snap.goal_contributions = mergeRecordsLww(snap.goal_contributions, sample.goal_contributions ?? []);
+    snap.wealth_items = mergeRecordsLww(snap.wealth_items, sample.wealth_items ?? []);
     this.persist();
   }
 
@@ -750,6 +899,10 @@ export class WebKhazanixRepository implements KhazanixRepository {
     const snap = this.ensureSnapshot();
     snap.category_budgets = snap.category_budgets.filter((b) => b.is_sample !== 1);
     snap.recurring_templates = snap.recurring_templates.filter((x) => x.is_sample !== 1);
+    snap.goal_contributions = snap.goal_contributions.filter((x) => x.is_sample !== 1);
+    snap.savings_goals = snap.savings_goals.filter((x) => x.is_sample !== 1);
+    snap.wealth_items = snap.wealth_items.filter((x) => x.is_sample !== 1);
+    snap.net_worth_snapshots = snap.net_worth_snapshots.filter((x) => x.is_sample !== 1);
     snap.attachments = snap.attachments.filter((a) => a.is_sample !== 1);
     snap.transactions = snap.transactions.filter((t) => t.is_sample !== 1);
     snap.recurring_renewals = snap.recurring_renewals.filter((r) => r.is_sample !== 1);
@@ -773,6 +926,10 @@ export class WebKhazanixRepository implements KhazanixRepository {
     snap.attachments = mergeRecordsLww(snap.attachments, payload.tables.attachments);
     snap.category_budgets = mergeRecordsLww(snap.category_budgets, payload.tables.category_budgets ?? []);
     snap.recurring_templates = mergeRecordsLww(snap.recurring_templates, payload.tables.recurring_templates ?? []);
+    snap.savings_goals = mergeRecordsLww(snap.savings_goals, payload.tables.savings_goals ?? []);
+    snap.goal_contributions = mergeRecordsLww(snap.goal_contributions, payload.tables.goal_contributions ?? []);
+    snap.wealth_items = mergeRecordsLww(snap.wealth_items, payload.tables.wealth_items ?? []);
+    snap.net_worth_snapshots = mergeRecordsLww(snap.net_worth_snapshots, payload.tables.net_worth_snapshots ?? []);
     this.persist();
 
     const mergedCount =
@@ -784,7 +941,11 @@ export class WebKhazanixRepository implements KhazanixRepository {
       payload.tables.transactions.length +
       payload.tables.attachments.length +
       (payload.tables.category_budgets?.length ?? 0) +
-      (payload.tables.recurring_templates?.length ?? 0);
+      (payload.tables.recurring_templates?.length ?? 0) +
+      (payload.tables.savings_goals?.length ?? 0) +
+      (payload.tables.goal_contributions?.length ?? 0) +
+      (payload.tables.wealth_items?.length ?? 0) +
+      (payload.tables.net_worth_snapshots?.length ?? 0);
     return { mergedCount };
   }
 }

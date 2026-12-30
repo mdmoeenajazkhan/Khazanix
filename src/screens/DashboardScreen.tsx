@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { BudgetManagerSheet, BudgetProgressRow, MonthlyReviewSheet } from '../components/BudgetSheets';
+import { FySummarySheet, GoalProgressRow, GoalsSheet, NetWorthSheet } from '../components/GoalSheets';
 import { RecurringSheet } from '../components/RecurringSheet';
 import { dueTemplates } from '../utils/ledger';
 import { Button } from '../components/Button';
@@ -37,6 +38,7 @@ import {
 import { dateInputError } from '../utils/input';
 import { budgetProgress, budgetTotals, monthRangeOf, scopeMonthlyReserve } from '../utils/budgets';
 import { reserveHealth } from '../utils/reminders';
+import { computeNetWorth, goalProgressList, goalsMonthlyNeeded } from '../utils/goals';
 import { Chip } from '../components/Chip';
 
 const PERIODS: { key: PeriodKey; label: string }[] = [
@@ -65,6 +67,9 @@ export function DashboardScreen({ onOpenSettings, onQuickAdd, onOpenLedgerCatego
     renewals,
     budgets,
     templates,
+    goals,
+    contributions,
+    wealthItems,
     categories,
     scope,
     currencySymbol,
@@ -85,6 +90,9 @@ export function DashboardScreen({ onOpenSettings, onQuickAdd, onOpenLedgerCatego
   const [budgetsOpen, setBudgetsOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [recurringOpen, setRecurringOpen] = useState(false);
+  const [goalsOpen, setGoalsOpen] = useState(false);
+  const [netWorthOpen, setNetWorthOpen] = useState(false);
+  const [fyOpen, setFyOpen] = useState(false);
   const dueDrafts = dueTemplates(templates, scope, todayIsoDate());
 
   const customValid = !dateInputError(customStart) && !dateInputError(customEnd);
@@ -139,6 +147,15 @@ export function DashboardScreen({ onOpenSettings, onQuickAdd, onOpenLedgerCatego
   const reserveMonthly = useMemo(
     () => scopeMonthlyReserve(renewals, scope),
     [renewals, scope]
+  );
+  const goalRows = useMemo(
+    () => goalProgressList(goals, contributions, scope),
+    [goals, contributions, scope]
+  );
+  const goalsMonthly = useMemo(() => goalsMonthlyNeeded(goalRows), [goalRows]);
+  const netWorth = useMemo(
+    () => computeNetWorth(accounts, transactions, wealthItems, scope),
+    [accounts, transactions, wealthItems, scope]
   );
 
   if (loading) {
@@ -293,7 +310,8 @@ export function DashboardScreen({ onOpenSettings, onQuickAdd, onOpenLedgerCatego
         )}
         <Text style={styles.rowMeta}>
           Monthly picture: {fmt(budgetSummary.budgeted)} budgeted
-          {reserveMonthly > 0 ? ` + ${fmt(reserveMonthly)}/mo set aside for renewals` : ''}.
+          {reserveMonthly > 0 ? ` + ${fmt(reserveMonthly)}/mo set aside for renewals` : ''}
+          {goalsMonthly > 0 ? ` + ${fmt(goalsMonthly)}/mo towards goals` : ''}.
         </Text>
         <View style={styles.budgetActions}>
           <Button
@@ -308,6 +326,38 @@ export function DashboardScreen({ onOpenSettings, onQuickAdd, onOpenLedgerCatego
             onPress={() => setReviewOpen(true)}
             accessibilityLabel="Open monthly household review"
           />
+        </View>
+      </Card>
+
+      <SectionHeader
+        title="Goals & net worth"
+        subtitle={scope === 'combined' ? 'Household goals and shared picture' : 'Personal goals and picture in this view'}
+      />
+      <Card style={styles.budgetCard}>
+        {goalRows.filter((r) => r.goal.status === 'active').length === 0 ? (
+          <EmptyState
+            title="No goals yet"
+            description="Set a target — emergency fund, a trip, school fees — and see the monthly amount needed."
+            icon="flag-outline"
+            ctaLabel="Set a goal"
+            onCtaPress={() => setGoalsOpen(true)}
+          />
+        ) : (
+          goalRows.filter((r) => r.goal.status === 'active').slice(0, 3).map((row) => (
+            <GoalProgressRow key={row.goal.id} progress={row} onPress={() => setGoalsOpen(true)} />
+          ))
+        )}
+        <Text style={styles.rowMeta}>
+          Net worth in this view: {fmt(netWorth.netWorth)} (own {fmt(netWorth.assets)} − owe {fmt(netWorth.liabilities)}).
+          Manual values are labelled with when you last checked them.
+        </Text>
+        <View style={styles.budgetActions}>
+          <Button label="Goals" variant="secondary" onPress={() => setGoalsOpen(true)}
+            accessibilityLabel="Manage goals" />
+          <Button label="Net worth" variant="secondary" onPress={() => setNetWorthOpen(true)}
+            accessibilityLabel="Open net worth" />
+          <Button label="FY summary" variant="secondary" onPress={() => setFyOpen(true)}
+            accessibilityLabel="Open financial year summary" />
         </View>
       </Card>
 
@@ -527,6 +577,9 @@ export function DashboardScreen({ onOpenSettings, onQuickAdd, onOpenLedgerCatego
       <BudgetManagerSheet visible={budgetsOpen} onClose={() => setBudgetsOpen(false)} />
       <MonthlyReviewSheet visible={reviewOpen} onClose={() => setReviewOpen(false)} />
       <RecurringSheet visible={recurringOpen} onClose={() => setRecurringOpen(false)} />
+      <GoalsSheet visible={goalsOpen} onClose={() => setGoalsOpen(false)} />
+      <NetWorthSheet visible={netWorthOpen} onClose={() => setNetWorthOpen(false)} />
+      <FySummarySheet visible={fyOpen} onClose={() => setFyOpen(false)} />
       <RenewalDetailSheet renewal={selectedRenewal} onClose={() => setSelectedRenewal(null)} />
       <TransactionDetailSheet transaction={selectedTx} onClose={() => setSelectedTx(null)} />
     </Screen>

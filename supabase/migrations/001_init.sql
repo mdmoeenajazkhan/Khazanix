@@ -181,6 +181,76 @@ create table if not exists public.recurring_templates (
   is_sample smallint not null default 0 check (is_sample in (0, 1))
 );
 create index if not exists idx_templates_household_due on public.recurring_templates (household_id, next_due_date);
+-- #22 goals, contributions, manual wealth items, net-worth snapshots
+-- (local schema v6). member_id null = household; set = personal/private.
+create table if not exists public.savings_goals (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households(id) on delete cascade,
+  created_by text not null check (created_by in ('me', 'spouse')) default 'me',
+  updated_at timestamptz not null default now(),
+  is_deleted smallint not null default 0 check (is_deleted in (0, 1)),
+  visibility text not null default 'shared' check (visibility in ('shared', 'private')),
+  name text not null,
+  icon text not null default 'flag-outline',
+  target_amount numeric(14,2) not null check (target_amount > 0),
+  target_date date,
+  member_id uuid references public.household_members(id) on delete set null,
+  status text not null default 'active' check (status in ('active', 'completed', 'archived')),
+  started_at date not null,
+  completed_at date,
+  notes text,
+  is_sample smallint not null default 0 check (is_sample in (0, 1))
+);
+create table if not exists public.goal_contributions (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households(id) on delete cascade,
+  created_by text not null check (created_by in ('me', 'spouse')) default 'me',
+  updated_at timestamptz not null default now(),
+  is_deleted smallint not null default 0 check (is_deleted in (0, 1)),
+  visibility text not null default 'shared' check (visibility in ('shared', 'private')),
+  goal_id uuid not null references public.savings_goals(id) on delete cascade,
+  amount numeric(14,2) not null check (amount != 0),
+  occurred_at date not null,
+  note text,
+  transaction_id uuid references public.transactions(id) on delete set null,
+  is_sample smallint not null default 0 check (is_sample in (0, 1))
+);
+create table if not exists public.wealth_items (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households(id) on delete cascade,
+  created_by text not null check (created_by in ('me', 'spouse')) default 'me',
+  updated_at timestamptz not null default now(),
+  is_deleted smallint not null default 0 check (is_deleted in (0, 1)),
+  visibility text not null default 'shared' check (visibility in ('shared', 'private')),
+  name text not null,
+  kind text not null check (kind in ('asset', 'liability')),
+  category text not null,
+  member_id uuid references public.household_members(id) on delete set null,
+  value numeric(14,2) not null check (value >= 0),
+  as_of_date date not null,
+  notes text,
+  is_sample smallint not null default 0 check (is_sample in (0, 1))
+);
+create table if not exists public.net_worth_snapshots (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households(id) on delete cascade,
+  created_by text not null check (created_by in ('me', 'spouse')) default 'me',
+  updated_at timestamptz not null default now(),
+  is_deleted smallint not null default 0 check (is_deleted in (0, 1)),
+  visibility text not null default 'shared' check (visibility in ('shared', 'private')),
+  member_id uuid references public.household_members(id) on delete set null,
+  snapshot_date date not null,
+  assets_total numeric(14,2) not null,
+  liabilities_total numeric(14,2) not null,
+  net_worth numeric(14,2) not null,
+  breakdown jsonb not null default '{}'::jsonb,
+  is_sample smallint not null default 0 check (is_sample in (0, 1))
+);
+create index if not exists idx_goals_household_updated on public.savings_goals (household_id, updated_at);
+create index if not exists idx_contributions_goal on public.goal_contributions (goal_id, occurred_at desc);
+create index if not exists idx_wealth_household_updated on public.wealth_items (household_id, updated_at);
+create index if not exists idx_snapshots_scope_date on public.net_worth_snapshots (member_id, snapshot_date);
+
 
 -- =============================================================================
 -- Helper Functions for Row-Level Security (RLS)
@@ -230,6 +300,10 @@ alter table public.recurring_renewals enable row level security;
 alter table public.attachments enable row level security;
 alter table public.category_budgets enable row level security;
 alter table public.recurring_templates enable row level security;
+alter table public.savings_goals enable row level security;
+alter table public.goal_contributions enable row level security;
+alter table public.wealth_items enable row level security;
+alter table public.net_worth_snapshots enable row level security;
 
 -- Households: members can read; owner can update
 create policy "households_select_member"
@@ -427,6 +501,90 @@ create policy "recurring_templates_insert_member"
   );
 create policy "recurring_templates_update_member"
   on public.recurring_templates for update
+  using (
+    public.is_household_member(household_id)
+    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+  )
+  with check (public.is_household_member(household_id));
+
+-- savings_goals (household shared; personal/private creator-only)
+create policy "savings_goals_select_household"
+  on public.savings_goals for select
+  using (
+    public.is_household_member(household_id)
+    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+  );
+create policy "savings_goals_insert_member"
+  on public.savings_goals for insert
+  with check (
+    public.is_household_member(household_id)
+    and created_by = public.current_member_key(household_id)
+  );
+create policy "savings_goals_update_member"
+  on public.savings_goals for update
+  using (
+    public.is_household_member(household_id)
+    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+  )
+  with check (public.is_household_member(household_id));
+
+-- goal_contributions (household shared; personal/private creator-only)
+create policy "goal_contributions_select_household"
+  on public.goal_contributions for select
+  using (
+    public.is_household_member(household_id)
+    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+  );
+create policy "goal_contributions_insert_member"
+  on public.goal_contributions for insert
+  with check (
+    public.is_household_member(household_id)
+    and created_by = public.current_member_key(household_id)
+  );
+create policy "goal_contributions_update_member"
+  on public.goal_contributions for update
+  using (
+    public.is_household_member(household_id)
+    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+  )
+  with check (public.is_household_member(household_id));
+
+-- wealth_items (household shared; personal/private creator-only)
+create policy "wealth_items_select_household"
+  on public.wealth_items for select
+  using (
+    public.is_household_member(household_id)
+    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+  );
+create policy "wealth_items_insert_member"
+  on public.wealth_items for insert
+  with check (
+    public.is_household_member(household_id)
+    and created_by = public.current_member_key(household_id)
+  );
+create policy "wealth_items_update_member"
+  on public.wealth_items for update
+  using (
+    public.is_household_member(household_id)
+    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+  )
+  with check (public.is_household_member(household_id));
+
+-- net_worth_snapshots (household shared; personal/private creator-only)
+create policy "net_worth_snapshots_select_household"
+  on public.net_worth_snapshots for select
+  using (
+    public.is_household_member(household_id)
+    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+  );
+create policy "net_worth_snapshots_insert_member"
+  on public.net_worth_snapshots for insert
+  with check (
+    public.is_household_member(household_id)
+    and created_by = public.current_member_key(household_id)
+  );
+create policy "net_worth_snapshots_update_member"
+  on public.net_worth_snapshots for update
   using (
     public.is_household_member(household_id)
     and (visibility = 'shared' or created_by = public.current_member_key(household_id))

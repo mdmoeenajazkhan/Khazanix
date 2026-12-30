@@ -10,6 +10,11 @@ import {
   type Category,
   type CategoryBudget,
   type DatabaseSnapshot,
+  type GoalContribution,
+  type NetWorthBreakdown,
+  type NetWorthSnapshot,
+  type SavingsGoal,
+  type WealthItem,
   type DevicePreferences,
   type Household,
   type HouseholdMember,
@@ -34,10 +39,12 @@ import {
   applyAttachmentUpdate,
   applyRenewalUpdate,
   applyTransactionUpdate,
+  todayIsoDate,
 } from '../utils/finance';
 import { applyBudgetRestore, applyBudgetUpdate, budgetWriteError } from '../utils/budgets';
 import { resolveOnboardingFlag, sampleAccountsToReflag } from '../utils/onboarding';
 import { nextTemplateDue, normalizeTags, parseSplitColumn, parseTagsColumn, splitError } from '../utils/ledger';
+import { goalWriteError, scopedWriteError, wealthWriteError } from '../utils/goals';
 import { normalizeThemePreference } from '../utils/themePreference';
 import { generateId } from '../utils/id';
 import { createSyncMetadata, nowIsoUtc, resolveLastWriteWins } from '../utils/sync';
@@ -46,10 +53,15 @@ import type {
   CreateAttachmentInput,
   CreateBudgetInput,
   CreateRenewalInput,
+  ContributionInput,
   CreateTransactionInput,
+  GoalInput,
   KhazanixRepository,
   MarkRenewalPaidOptions,
+  SnapshotInput,
   TemplateInput,
+  UpdateGoalInput,
+  WealthInput,
   UpdateAttachmentInput,
   UpdateBudgetInput,
   UpdateRenewalInput,
@@ -77,6 +89,16 @@ type TxRow = Omit<Transaction, 'tags' | 'split_lines'> & { tags: string | null; 
 type TemplateRow = Omit<RecurringTemplate, 'tags'> & { tags: string | null };
 const decodeTx = (r: TxRow): Transaction => ({ ...r, tags: parseTagsColumn(r.tags), split_lines: parseSplitColumn(r.split_lines) });
 const decodeTemplate = (r: TemplateRow): RecurringTemplate => ({ ...r, tags: parseTagsColumn(r.tags) });
+type SnapshotRow = Omit<NetWorthSnapshot, 'breakdown'> & { breakdown: string | NetWorthBreakdown | null };
+const EMPTY_BREAKDOWN: NetWorthBreakdown = { account_assets: 0, card_liabilities: 0, manual_assets: 0, manual_liabilities: 0 };
+const decodeSnapshot = (r: SnapshotRow): NetWorthSnapshot => {
+  let breakdown = EMPTY_BREAKDOWN;
+  if (r.breakdown && typeof r.breakdown === 'object') breakdown = { ...EMPTY_BREAKDOWN, ...r.breakdown };
+  else if (typeof r.breakdown === 'string' && r.breakdown.trim()) {
+    try { breakdown = { ...EMPTY_BREAKDOWN, ...(JSON.parse(r.breakdown) as NetWorthBreakdown) }; } catch { /* keep empty */ }
+  }
+  return { ...r, breakdown };
+};
 
 export class SqliteKhazanixRepository implements KhazanixRepository {
   private db: SQLite.SQLiteDatabase | null = null;
@@ -304,6 +326,10 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
       attachments,
       category_budgets,
       recurring_templates,
+      savings_goals,
+      goal_contributions,
+      wealth_items,
+      net_worth_snapshots,
     ] = await Promise.all([
       db.getAllAsync<Household>('SELECT * FROM households'),
       db.getAllAsync<HouseholdMember>('SELECT * FROM household_members'),
@@ -316,6 +342,10 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
       db.getAllAsync<Attachment>('SELECT * FROM attachments ORDER BY updated_at DESC'),
       db.getAllAsync<CategoryBudget>('SELECT * FROM category_budgets ORDER BY updated_at DESC'),
       db.getAllAsync<TemplateRow>('SELECT * FROM recurring_templates ORDER BY next_due_date ASC'),
+      db.getAllAsync<SavingsGoal>('SELECT * FROM savings_goals ORDER BY updated_at DESC'),
+      db.getAllAsync<GoalContribution>('SELECT * FROM goal_contributions ORDER BY occurred_at DESC'),
+      db.getAllAsync<WealthItem>('SELECT * FROM wealth_items ORDER BY value DESC'),
+      db.getAllAsync<SnapshotRow>('SELECT * FROM net_worth_snapshots ORDER BY snapshot_date ASC'),
     ]);
 
     return {
@@ -328,6 +358,10 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
       attachments,
       category_budgets,
       recurring_templates: recurring_templates.map(decodeTemplate),
+      savings_goals,
+      goal_contributions,
+      wealth_items,
+      net_worth_snapshots: net_worth_snapshots.map(decodeSnapshot),
     };
   }
 
@@ -1086,6 +1120,156 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
       [nextTemplateDue(decodeTemplate(row), todayIso), nowIsoUtc(), id]);
   }
 
+  async createGoal(input: GoalInput): Promise<SavingsGoal> {
+    const db = await this.getDb();
+    const error = goalWriteError(await this.getMembers(db), input.created_by, input);
+    if (error) throw new Error(error);
+    const record: SavingsGoal = {
+      ...createSyncMetadata({ id: generateId(), created_by: input.created_by,
+        visibility: input.member_id === null ? 'shared' : 'private' }),
+      name: input.name.trim(), icon: input.icon ?? 'flag-outline',
+      target_amount: Math.abs(input.target_amount), target_date: input.target_date ?? null,
+      member_id: input.member_id, status: 'active', started_at: todayIsoDate(),
+      completed_at: null, notes: input.notes?.trim() || null, is_sample: 0,
+    };
+    await db.runAsync(
+      `INSERT INTO savings_goals (id, household_id, created_by, updated_at, is_deleted, visibility,
+        name, icon, target_amount, target_date, member_id, status, started_at, completed_at, notes, is_sample)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [record.id, record.household_id, record.created_by, record.updated_at, record.is_deleted,
+       record.visibility, record.name, record.icon, record.target_amount, record.target_date,
+       record.member_id, record.status, record.started_at, record.completed_at, record.notes, record.is_sample]);
+    return record;
+  }
+  async updateGoal(input: UpdateGoalInput): Promise<SavingsGoal> {
+    const db = await this.getDb();
+    const existing = await db.getFirstAsync<SavingsGoal>('SELECT * FROM savings_goals WHERE id = ? LIMIT 1', [input.id]);
+    if (!existing) throw new Error('Goal not found.');
+    const error = goalWriteError(await this.getMembers(db), input.created_by,
+      { ...input, member_id: existing.member_id });
+    if (error) throw new Error(error);
+    const status = input.status ?? existing.status;
+    const updated: SavingsGoal = { ...existing,
+      name: input.name.trim(), icon: input.icon ?? existing.icon,
+      target_amount: Math.abs(input.target_amount), target_date: input.target_date ?? null,
+      status, completed_at: status === 'completed' ? (existing.completed_at ?? todayIsoDate()) : null,
+      notes: input.notes?.trim() || null, updated_at: nowIsoUtc() };
+    await db.runAsync(
+      `UPDATE savings_goals SET name=?, icon=?, target_amount=?, target_date=?, status=?,
+        completed_at=?, notes=?, updated_at=? WHERE id=?`,
+      [updated.name, updated.icon, updated.target_amount, updated.target_date, updated.status,
+       updated.completed_at, updated.notes, updated.updated_at, updated.id]);
+    return updated;
+  }
+  async softDeleteGoal(id: string, actorId: MemberId): Promise<void> {
+    const db = await this.getDb(); await this.assertCanAuthor(db, actorId);
+    await db.runAsync('UPDATE savings_goals SET is_deleted=1, updated_at=? WHERE id=?', [nowIsoUtc(), id]);
+  }
+  async restoreGoal(id: string, actorId: MemberId): Promise<void> {
+    const db = await this.getDb(); await this.assertCanAuthor(db, actorId);
+    await db.runAsync('UPDATE savings_goals SET is_deleted=0, updated_at=? WHERE id=?', [nowIsoUtc(), id]);
+  }
+  async addContribution(input: ContributionInput): Promise<GoalContribution> {
+    const db = await this.getDb();
+    const goal = await db.getFirstAsync<SavingsGoal>(
+      'SELECT * FROM savings_goals WHERE id=? AND is_deleted=0 LIMIT 1', [input.goal_id]);
+    if (!goal) throw new Error('Goal not found.');
+    const error = scopedWriteError(await this.getMembers(db), input.created_by, goal.member_id, 'goals');
+    if (error) throw new Error(error);
+    if (!input.amount) throw new Error('Enter an amount above 0.');
+    const record: GoalContribution = {
+      ...createSyncMetadata({ id: generateId(), created_by: input.created_by, visibility: goal.visibility }),
+      goal_id: goal.id, amount: input.amount, occurred_at: input.occurred_at,
+      note: input.note?.trim() || null, transaction_id: input.transaction_id ?? null, is_sample: 0,
+    };
+    await db.runAsync(
+      `INSERT INTO goal_contributions (id, household_id, created_by, updated_at, is_deleted, visibility,
+        goal_id, amount, occurred_at, note, transaction_id, is_sample)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [record.id, record.household_id, record.created_by, record.updated_at, record.is_deleted,
+       record.visibility, record.goal_id, record.amount, record.occurred_at, record.note,
+       record.transaction_id, record.is_sample]);
+    return record;
+  }
+  async softDeleteContribution(id: string, actorId: MemberId): Promise<void> {
+    const db = await this.getDb(); await this.assertCanAuthor(db, actorId);
+    await db.runAsync('UPDATE goal_contributions SET is_deleted=1, updated_at=? WHERE id=?', [nowIsoUtc(), id]);
+  }
+  async restoreContribution(id: string, actorId: MemberId): Promise<void> {
+    const db = await this.getDb(); await this.assertCanAuthor(db, actorId);
+    await db.runAsync('UPDATE goal_contributions SET is_deleted=0, updated_at=? WHERE id=?', [nowIsoUtc(), id]);
+  }
+  async createWealthItem(input: WealthInput): Promise<WealthItem> {
+    const db = await this.getDb();
+    const error = wealthWriteError(await this.getMembers(db), input.created_by, input);
+    if (error) throw new Error(error);
+    const record: WealthItem = {
+      ...createSyncMetadata({ id: generateId(), created_by: input.created_by,
+        visibility: input.member_id === null ? 'shared' : 'private' }),
+      name: input.name.trim(), kind: input.kind, category: input.category,
+      member_id: input.member_id, value: Math.abs(input.value),
+      as_of_date: input.as_of_date, notes: input.notes?.trim() || null, is_sample: 0,
+    };
+    await db.runAsync(
+      `INSERT INTO wealth_items (id, household_id, created_by, updated_at, is_deleted, visibility,
+        name, kind, category, member_id, value, as_of_date, notes, is_sample)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [record.id, record.household_id, record.created_by, record.updated_at, record.is_deleted,
+       record.visibility, record.name, record.kind, record.category, record.member_id,
+       record.value, record.as_of_date, record.notes, record.is_sample]);
+    return record;
+  }
+  async updateWealthItem(id: string, input: WealthInput): Promise<WealthItem> {
+    const db = await this.getDb();
+    const existing = await db.getFirstAsync<WealthItem>('SELECT * FROM wealth_items WHERE id = ? LIMIT 1', [id]);
+    if (!existing) throw new Error('Entry not found.');
+    const error = wealthWriteError(await this.getMembers(db), input.created_by,
+      { ...input, member_id: existing.member_id });
+    if (error) throw new Error(error);
+    const updated: WealthItem = { ...existing,
+      name: input.name.trim(), kind: input.kind, category: input.category,
+      value: Math.abs(input.value), as_of_date: input.as_of_date,
+      notes: input.notes?.trim() || null, updated_at: nowIsoUtc() };
+    await db.runAsync(
+      `UPDATE wealth_items SET name=?, kind=?, category=?, value=?, as_of_date=?, notes=?, updated_at=? WHERE id=?`,
+      [updated.name, updated.kind, updated.category, updated.value, updated.as_of_date,
+       updated.notes, updated.updated_at, updated.id]);
+    return updated;
+  }
+  async softDeleteWealthItem(id: string, actorId: MemberId): Promise<void> {
+    const db = await this.getDb(); await this.assertCanAuthor(db, actorId);
+    await db.runAsync('UPDATE wealth_items SET is_deleted=1, updated_at=? WHERE id=?', [nowIsoUtc(), id]);
+  }
+  async restoreWealthItem(id: string, actorId: MemberId): Promise<void> {
+    const db = await this.getDb(); await this.assertCanAuthor(db, actorId);
+    await db.runAsync('UPDATE wealth_items SET is_deleted=0, updated_at=? WHERE id=?', [nowIsoUtc(), id]);
+  }
+  async saveNetWorthSnapshot(input: SnapshotInput): Promise<NetWorthSnapshot> {
+    const db = await this.getDb();
+    const error = scopedWriteError(await this.getMembers(db), input.created_by, input.member_id, 'snapshots');
+    if (error) throw new Error(error);
+    const record: NetWorthSnapshot = {
+      ...createSyncMetadata({ id: generateId(), created_by: input.created_by,
+        visibility: input.member_id === null ? 'shared' : 'private' }),
+      member_id: input.member_id, snapshot_date: input.snapshot_date,
+      assets_total: input.assets_total, liabilities_total: input.liabilities_total,
+      net_worth: input.assets_total - input.liabilities_total,
+      breakdown: input.breakdown, is_sample: 0,
+    };
+    await db.runAsync(
+      `INSERT INTO net_worth_snapshots (id, household_id, created_by, updated_at, is_deleted, visibility,
+        member_id, snapshot_date, assets_total, liabilities_total, net_worth, breakdown, is_sample)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [record.id, record.household_id, record.created_by, record.updated_at, record.is_deleted,
+       record.visibility, record.member_id, record.snapshot_date, record.assets_total,
+       record.liabilities_total, record.net_worth, JSON.stringify(record.breakdown), record.is_sample]);
+    return record;
+  }
+  async softDeleteSnapshot(id: string, actorId: MemberId): Promise<void> {
+    const db = await this.getDb(); await this.assertCanAuthor(db, actorId);
+    await db.runAsync('UPDATE net_worth_snapshots SET is_deleted=1, updated_at=? WHERE id=?', [nowIsoUtc(), id]);
+  }
+
   private async loadSampleDataInternal(db: SQLite.SQLiteDatabase): Promise<void> {
     await this.ensureBaseCatalog(db);
     // Demo entries need a second member: reuse an existing non-owner, or
@@ -1238,6 +1422,31 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
            JSON.stringify(tpl.tags ?? []), tpl.frequency, tpl.next_due_date, tpl.last_confirmed_at, tpl.is_sample]
         );
       }
+      for (const g of sample.savings_goals ?? []) {
+        await txn.runAsync(
+          `INSERT OR REPLACE INTO savings_goals (id, household_id, created_by, updated_at, is_deleted, visibility,
+            name, icon, target_amount, target_date, member_id, status, started_at, completed_at, notes, is_sample)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [g.id, g.household_id, g.created_by, g.updated_at, g.is_deleted, g.visibility, g.name,
+           g.icon, g.target_amount, g.target_date, g.member_id, g.status, g.started_at,
+           g.completed_at, g.notes, g.is_sample]);
+      }
+      for (const c of sample.goal_contributions ?? []) {
+        await txn.runAsync(
+          `INSERT OR REPLACE INTO goal_contributions (id, household_id, created_by, updated_at, is_deleted, visibility,
+            goal_id, amount, occurred_at, note, transaction_id, is_sample)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [c.id, c.household_id, c.created_by, c.updated_at, c.is_deleted, c.visibility, c.goal_id,
+           c.amount, c.occurred_at, c.note, c.transaction_id, c.is_sample]);
+      }
+      for (const w of sample.wealth_items ?? []) {
+        await txn.runAsync(
+          `INSERT OR REPLACE INTO wealth_items (id, household_id, created_by, updated_at, is_deleted, visibility,
+            name, kind, category, member_id, value, as_of_date, notes, is_sample)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [w.id, w.household_id, w.created_by, w.updated_at, w.is_deleted, w.visibility, w.name,
+           w.kind, w.category, w.member_id, w.value, w.as_of_date, w.notes, w.is_sample]);
+      }
     });
   }
 
@@ -1254,6 +1463,10 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
       // still referenced by a remaining user record is kept, never orphaned.
       await txn.runAsync('DELETE FROM category_budgets WHERE is_sample = 1');
       await txn.runAsync('DELETE FROM recurring_templates WHERE is_sample = 1');
+      await txn.runAsync('DELETE FROM goal_contributions WHERE is_sample = 1');
+      await txn.runAsync('DELETE FROM savings_goals WHERE is_sample = 1');
+      await txn.runAsync('DELETE FROM wealth_items WHERE is_sample = 1');
+      await txn.runAsync('DELETE FROM net_worth_snapshots WHERE is_sample = 1');
       await txn.runAsync('DELETE FROM attachments WHERE is_sample = 1');
       await txn.runAsync('DELETE FROM transactions WHERE is_sample = 1');
       await txn.runAsync('DELETE FROM recurring_renewals WHERE is_sample = 1');
@@ -1297,6 +1510,10 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
     const attachments = pickWinner(current.attachments, payload.tables.attachments);
     const budgets = pickWinner(current.category_budgets, payload.tables.category_budgets ?? []);
     const templates = pickWinner(current.recurring_templates, payload.tables.recurring_templates ?? []);
+    const goals = pickWinner(current.savings_goals, payload.tables.savings_goals ?? []);
+    const contributions = pickWinner(current.goal_contributions, payload.tables.goal_contributions ?? []);
+    const wealth = pickWinner(current.wealth_items, payload.tables.wealth_items ?? []);
+    const snapshots = pickWinner(current.net_worth_snapshots, payload.tables.net_worth_snapshots ?? []);
 
     const mergedMembers = [
       ...current.household_members.filter((m) => !members.some((w) => w.id === m.id)),
@@ -1441,6 +1658,44 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
            tpl.account_id, tpl.category_id, tpl.type, tpl.amount, tpl.title, tpl.notes,
            JSON.stringify(tpl.tags ?? []), tpl.frequency, tpl.next_due_date, tpl.last_confirmed_at, tpl.is_sample ?? 0]
         );
+        mergedCount += 1;
+      }
+      for (const g of goals) {
+        await txn.runAsync(
+          `INSERT OR REPLACE INTO savings_goals (id, household_id, created_by, updated_at, is_deleted, visibility,
+            name, icon, target_amount, target_date, member_id, status, started_at, completed_at, notes, is_sample)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [g.id, g.household_id, g.created_by, g.updated_at, g.is_deleted, g.visibility, g.name,
+           g.icon ?? 'flag-outline', g.target_amount, g.target_date ?? null, g.member_id ?? null,
+           g.status ?? 'active', g.started_at, g.completed_at ?? null, g.notes ?? null, g.is_sample ?? 0]);
+        mergedCount += 1;
+      }
+      for (const c of contributions) {
+        await txn.runAsync(
+          `INSERT OR REPLACE INTO goal_contributions (id, household_id, created_by, updated_at, is_deleted, visibility,
+            goal_id, amount, occurred_at, note, transaction_id, is_sample)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [c.id, c.household_id, c.created_by, c.updated_at, c.is_deleted, c.visibility, c.goal_id,
+           c.amount, c.occurred_at, c.note ?? null, c.transaction_id ?? null, c.is_sample ?? 0]);
+        mergedCount += 1;
+      }
+      for (const w of wealth) {
+        await txn.runAsync(
+          `INSERT OR REPLACE INTO wealth_items (id, household_id, created_by, updated_at, is_deleted, visibility,
+            name, kind, category, member_id, value, as_of_date, notes, is_sample)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [w.id, w.household_id, w.created_by, w.updated_at, w.is_deleted, w.visibility, w.name,
+           w.kind, w.category, w.member_id ?? null, w.value, w.as_of_date, w.notes ?? null, w.is_sample ?? 0]);
+        mergedCount += 1;
+      }
+      for (const r of snapshots) {
+        await txn.runAsync(
+          `INSERT OR REPLACE INTO net_worth_snapshots (id, household_id, created_by, updated_at, is_deleted, visibility,
+            member_id, snapshot_date, assets_total, liabilities_total, net_worth, breakdown, is_sample)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [r.id, r.household_id, r.created_by, r.updated_at, r.is_deleted, r.visibility,
+           r.member_id ?? null, r.snapshot_date, r.assets_total, r.liabilities_total, r.net_worth,
+           JSON.stringify(r.breakdown ?? EMPTY_BREAKDOWN), r.is_sample ?? 0]);
         mergedCount += 1;
       }
     });

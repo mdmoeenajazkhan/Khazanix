@@ -285,7 +285,7 @@ describe('#18 backup + schema v4', () => {
     assert.equal(sample.category_budgets.length, 2);
     assert.ok(sample.category_budgets.every((b) => b.is_sample === 1));
     const payload = buildBackupPayload({ ...base, ...sample });
-    assert.equal(payload.schema_version, 5);
+    assert.equal(payload.schema_version, 6);
     const validated = validateBackupPayload(JSON.parse(JSON.stringify(payload)));
     assert.equal(validated.tables.category_budgets.length, 2);
 
@@ -294,7 +294,7 @@ describe('#18 backup + schema v4', () => {
     delete (v3.tables as Record<string, unknown>).category_budgets;
     const imported = validateBackupPayload(v3);
     assert.deepEqual(imported.tables.category_budgets, []);
-    assert.equal(imported.schema_version, 5);
+    assert.equal(imported.schema_version, 6);
     void BASE_IDS;
   });
 
@@ -317,7 +317,7 @@ describe('#18 backup + schema v4', () => {
     for (const col of ['id', 'household_id', 'created_by', 'updated_at', 'is_deleted', 'visibility', 'category_id', 'member_id', 'monthly_amount', 'rollover']) {
       assert.ok(cols.includes(col), `missing ${col}`);
     }
-    assert.equal(MIGRATIONS[MIGRATIONS.length - 1].version, 5);
+    assert.equal(MIGRATIONS[MIGRATIONS.length - 1].version, 6);
     db.close();
   });
 });
