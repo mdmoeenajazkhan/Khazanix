@@ -16,6 +16,7 @@ import {
   type MemberId,
   type MemberRole,
   type RecurringRenewal,
+  type RecurringTemplate,
   type Transaction,
 } from '../types/domain';
 import {
@@ -36,6 +37,7 @@ import {
 } from '../utils/finance';
 import { applyBudgetRestore, applyBudgetUpdate, budgetWriteError } from '../utils/budgets';
 import { resolveOnboardingFlag, sampleAccountsToReflag } from '../utils/onboarding';
+import { nextTemplateDue, normalizeTags, parseSplitColumn, parseTagsColumn, splitError } from '../utils/ledger';
 import { normalizeThemePreference } from '../utils/themePreference';
 import { generateId } from '../utils/id';
 import { createSyncMetadata, nowIsoUtc, resolveLastWriteWins } from '../utils/sync';
@@ -47,6 +49,7 @@ import type {
   CreateTransactionInput,
   KhazanixRepository,
   MarkRenewalPaidOptions,
+  TemplateInput,
   UpdateAttachmentInput,
   UpdateBudgetInput,
   UpdateRenewalInput,
@@ -68,6 +71,11 @@ const DEFAULT_PREFS: DevicePreferences = {
   category_rules: [],
   reminders_enabled: false,
 };
+
+type TxRow = Omit<Transaction, 'tags' | 'split_lines'> & { tags: string | null; split_lines: string | null };
+type TemplateRow = Omit<RecurringTemplate, 'tags'> & { tags: string | null };
+const decodeTx = (r: TxRow): Transaction => ({ ...r, tags: parseTagsColumn(r.tags), split_lines: parseSplitColumn(r.split_lines) });
+const decodeTemplate = (r: TemplateRow): RecurringTemplate => ({ ...r, tags: parseTagsColumn(r.tags) });
 
 export class SqliteKhazanixRepository implements KhazanixRepository {
   private db: SQLite.SQLiteDatabase | null = null;
@@ -294,19 +302,19 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
       recurring_renewals,
       attachments,
       category_budgets,
+      recurring_templates,
     ] = await Promise.all([
       db.getAllAsync<Household>('SELECT * FROM households'),
       db.getAllAsync<HouseholdMember>('SELECT * FROM household_members'),
       db.getAllAsync<Account>('SELECT * FROM accounts ORDER BY name ASC'),
       db.getAllAsync<Category>('SELECT * FROM categories ORDER BY kind ASC, name ASC'),
-      db.getAllAsync<Transaction>(
-        'SELECT * FROM transactions ORDER BY occurred_at DESC, updated_at DESC'
-      ),
+      db.getAllAsync<TxRow>('SELECT * FROM transactions ORDER BY occurred_at DESC, updated_at DESC'),
       db.getAllAsync<RecurringRenewal>(
         'SELECT * FROM recurring_renewals ORDER BY next_due_date ASC'
       ),
       db.getAllAsync<Attachment>('SELECT * FROM attachments ORDER BY updated_at DESC'),
       db.getAllAsync<CategoryBudget>('SELECT * FROM category_budgets ORDER BY updated_at DESC'),
+      db.getAllAsync<TemplateRow>('SELECT * FROM recurring_templates ORDER BY next_due_date ASC'),
     ]);
 
     return {
@@ -314,10 +322,11 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
       household_members,
       accounts,
       categories,
-      transactions,
+      transactions: transactions.map(decodeTx),
       recurring_renewals,
       attachments,
       category_budgets,
+      recurring_templates: recurring_templates.map(decodeTemplate),
     };
   }
 
@@ -512,6 +521,8 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
   async createTransaction(input: CreateTransactionInput): Promise<Transaction> {
     const db = await this.getDb();
     await this.assertCanAuthor(db, input.created_by);
+    const sErr = splitError(Math.abs(input.amount), input.split_lines ?? []);
+    if (sErr) throw new Error(sErr);
     const record: Transaction = {
       ...createSyncMetadata({
         id: generateId(),
@@ -527,6 +538,8 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
       notes: input.notes?.trim() || null,
       trip_tag: input.trip_tag?.trim() || null,
       renewal_id: input.renewal_id ?? null,
+      tags: normalizeTags(input.tags ?? []),
+      split_lines: input.split_lines ?? [],
       is_sample: 0,
     };
 
@@ -534,8 +547,8 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
       `INSERT INTO transactions (
         id, household_id, created_by, updated_at, is_deleted, visibility,
         account_id, category_id, type, amount, occurred_at, title, notes,
-        trip_tag, renewal_id, is_sample
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        trip_tag, renewal_id, tags, split_lines, is_sample
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         record.id,
         record.household_id,
@@ -552,6 +565,8 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
         record.notes,
         record.trip_tag,
         record.renewal_id,
+        JSON.stringify(record.tags ?? []),
+        JSON.stringify(record.split_lines ?? []),
         record.is_sample,
       ]
     );
@@ -562,11 +577,12 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
 
   async updateTransaction(input: UpdateTransactionInput): Promise<Transaction> {
     const db = await this.getDb();
-    const existing = await db.getFirstAsync<Transaction>(
+    const existingRow = await db.getFirstAsync<TxRow>(
       'SELECT * FROM transactions WHERE id = ? LIMIT 1',
       [input.id]
     );
-    if (!existing) throw new Error('Entry not found.');
+    if (!existingRow) throw new Error('Entry not found.');
+    const existing = decodeTx(existingRow);
     const updated = applyTransactionUpdate(
       existing,
       {
@@ -579,18 +595,22 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
         notes: input.notes ?? null,
         trip_tag: input.trip_tag ?? null,
         visibility: input.visibility ?? existing.visibility,
+        tags: input.tags ?? existing.tags ?? [],
+        split_lines: input.split_lines ?? existing.split_lines ?? [],
       },
       nowIsoUtc()
     );
+    const uErr = splitError(updated.amount, updated.split_lines ?? []);
+    if (uErr) throw new Error(uErr);
     await db.runAsync(
       `UPDATE transactions
        SET account_id = ?, category_id = ?, type = ?, amount = ?, occurred_at = ?,
-           title = ?, notes = ?, trip_tag = ?, visibility = ?, updated_at = ?
+           title = ?, notes = ?, trip_tag = ?, visibility = ?, tags = ?, split_lines = ?, updated_at = ?
        WHERE id = ?`,
       [
         updated.account_id, updated.category_id, updated.type, updated.amount,
         updated.occurred_at, updated.title, updated.notes, updated.trip_tag,
-        updated.visibility, updated.updated_at, updated.id,
+        updated.visibility, JSON.stringify(updated.tags ?? []), JSON.stringify(updated.split_lines ?? []), updated.updated_at, updated.id,
       ]
     );
     await this.updatePreferences({ last_used_account_id: updated.account_id });
@@ -698,8 +718,8 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
           `INSERT INTO transactions (
             id, household_id, created_by, updated_at, is_deleted, visibility,
             account_id, category_id, type, amount, occurred_at, title, notes,
-            trip_tag, renewal_id, is_sample
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            trip_tag, renewal_id, tags, split_lines, is_sample
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             txId,
             DEFAULT_HOUSEHOLD_ID,
@@ -997,6 +1017,74 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
     );
   }
 
+  async createTemplate(input: TemplateInput): Promise<RecurringTemplate> {
+    const db = await this.getDb();
+    await this.assertCanAuthor(db, input.created_by);
+    const record: RecurringTemplate = {
+      ...createSyncMetadata({ id: generateId(), created_by: input.created_by, visibility: input.visibility ?? 'shared' }),
+      account_id: input.account_id, category_id: input.category_id, type: input.type,
+      amount: Math.abs(input.amount), title: input.title.trim(), notes: input.notes?.trim() || null,
+      tags: normalizeTags(input.tags ?? []), frequency: input.frequency,
+      next_due_date: input.next_due_date, last_confirmed_at: null, is_sample: 0,
+    };
+    await db.runAsync(
+      `INSERT INTO recurring_templates (id, household_id, created_by, updated_at, is_deleted, visibility,
+        account_id, category_id, type, amount, title, notes, tags, frequency, next_due_date, last_confirmed_at, is_sample)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [record.id, record.household_id, record.created_by, record.updated_at, record.is_deleted, record.visibility,
+       record.account_id, record.category_id, record.type, record.amount, record.title, record.notes,
+       JSON.stringify(record.tags), record.frequency, record.next_due_date, record.last_confirmed_at, record.is_sample]
+    );
+    return record;
+  }
+  async updateTemplate(id: string, input: TemplateInput): Promise<RecurringTemplate> {
+    const db = await this.getDb();
+    await this.assertCanAuthor(db, input.created_by);
+    const row = await db.getFirstAsync<TemplateRow>('SELECT * FROM recurring_templates WHERE id = ? LIMIT 1', [id]);
+    if (!row) throw new Error('Template not found.');
+    const updated: RecurringTemplate = { ...decodeTemplate(row),
+      account_id: input.account_id, category_id: input.category_id, type: input.type,
+      amount: Math.abs(input.amount), title: input.title.trim(), notes: input.notes?.trim() || null,
+      tags: normalizeTags(input.tags ?? []), frequency: input.frequency, next_due_date: input.next_due_date,
+      visibility: input.visibility ?? row.visibility, updated_at: nowIsoUtc() };
+    await db.runAsync(
+      `UPDATE recurring_templates SET account_id=?, category_id=?, type=?, amount=?, title=?, notes=?, tags=?,
+        frequency=?, next_due_date=?, visibility=?, updated_at=? WHERE id=?`,
+      [updated.account_id, updated.category_id, updated.type, updated.amount, updated.title, updated.notes,
+       JSON.stringify(updated.tags), updated.frequency, updated.next_due_date, updated.visibility, updated.updated_at, id]
+    );
+    return updated;
+  }
+  async softDeleteTemplate(id: string, actorId: MemberId): Promise<void> {
+    const db = await this.getDb(); await this.assertCanAuthor(db, actorId);
+    await db.runAsync('UPDATE recurring_templates SET is_deleted=1, updated_at=? WHERE id=?', [nowIsoUtc(), id]);
+  }
+  async restoreTemplate(id: string, actorId: MemberId): Promise<void> {
+    const db = await this.getDb(); await this.assertCanAuthor(db, actorId);
+    await db.runAsync('UPDATE recurring_templates SET is_deleted=0, updated_at=? WHERE id=?', [nowIsoUtc(), id]);
+  }
+  async confirmTemplate(id: string, actorId: MemberId, todayIso: string): Promise<Transaction> {
+    const db = await this.getDb(); await this.assertCanAuthor(db, actorId);
+    const row = await db.getFirstAsync<TemplateRow>('SELECT * FROM recurring_templates WHERE id=? AND is_deleted=0 LIMIT 1', [id]);
+    if (!row) throw new Error('Template not found.');
+    const t = decodeTemplate(row);
+    const tx = await this.createTransaction({
+      account_id: t.account_id, category_id: t.category_id, type: t.type, amount: t.amount,
+      occurred_at: t.next_due_date, title: t.title, notes: t.notes, tags: t.tags,
+      created_by: t.created_by, visibility: t.visibility,
+    });
+    await db.runAsync('UPDATE recurring_templates SET last_confirmed_at=?, next_due_date=?, updated_at=? WHERE id=?',
+      [todayIso, nextTemplateDue(t, todayIso), nowIsoUtc(), id]);
+    return tx;
+  }
+  async skipTemplate(id: string, actorId: MemberId, todayIso: string): Promise<void> {
+    const db = await this.getDb(); await this.assertCanAuthor(db, actorId);
+    const row = await db.getFirstAsync<TemplateRow>('SELECT * FROM recurring_templates WHERE id=? AND is_deleted=0 LIMIT 1', [id]);
+    if (!row) throw new Error('Template not found.');
+    await db.runAsync('UPDATE recurring_templates SET next_due_date=?, updated_at=? WHERE id=?',
+      [nextTemplateDue(decodeTemplate(row), todayIso), nowIsoUtc(), id]);
+  }
+
   private async loadSampleDataInternal(db: SQLite.SQLiteDatabase): Promise<void> {
     await this.ensureBaseCatalog(db);
     // Demo entries need a second member: reuse an existing non-owner, or
@@ -1071,8 +1159,8 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
           `INSERT OR REPLACE INTO transactions (
             id, household_id, created_by, updated_at, is_deleted, visibility,
             account_id, category_id, type, amount, occurred_at, title, notes,
-            trip_tag, renewal_id, is_sample
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            trip_tag, renewal_id, tags, split_lines, is_sample
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             tx.id,
             tx.household_id,
@@ -1089,6 +1177,8 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
             tx.notes,
             tx.trip_tag,
             tx.renewal_id,
+            JSON.stringify(tx.tags ?? []),
+            JSON.stringify(tx.split_lines ?? []),
             tx.is_sample,
           ]
         );
@@ -1137,6 +1227,16 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
           ]
         );
       }
+      for (const tpl of sample.recurring_templates ?? []) {
+        await txn.runAsync(
+          `INSERT OR REPLACE INTO recurring_templates (id, household_id, created_by, updated_at, is_deleted, visibility,
+            account_id, category_id, type, amount, title, notes, tags, frequency, next_due_date, last_confirmed_at, is_sample)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [tpl.id, tpl.household_id, tpl.created_by, tpl.updated_at, tpl.is_deleted, tpl.visibility,
+           tpl.account_id, tpl.category_id, tpl.type, tpl.amount, tpl.title, tpl.notes,
+           JSON.stringify(tpl.tags ?? []), tpl.frequency, tpl.next_due_date, tpl.last_confirmed_at, tpl.is_sample]
+        );
+      }
     });
   }
 
@@ -1152,13 +1252,15 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
       // Purge demo records incl. sample accounts (F3). A sample account
       // still referenced by a remaining user record is kept, never orphaned.
       await txn.runAsync('DELETE FROM category_budgets WHERE is_sample = 1');
+      await txn.runAsync('DELETE FROM recurring_templates WHERE is_sample = 1');
       await txn.runAsync('DELETE FROM attachments WHERE is_sample = 1');
       await txn.runAsync('DELETE FROM transactions WHERE is_sample = 1');
       await txn.runAsync('DELETE FROM recurring_renewals WHERE is_sample = 1');
       await txn.runAsync(
         `DELETE FROM accounts WHERE is_sample = 1
          AND id NOT IN (SELECT account_id FROM transactions)
-         AND id NOT IN (SELECT account_id FROM recurring_renewals WHERE account_id IS NOT NULL)`
+         AND id NOT IN (SELECT account_id FROM recurring_renewals WHERE account_id IS NOT NULL)
+         AND id NOT IN (SELECT account_id FROM recurring_templates)`
       );
     });
   }
@@ -1193,6 +1295,7 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
     const transactions = pickWinner(current.transactions, payload.tables.transactions);
     const attachments = pickWinner(current.attachments, payload.tables.attachments);
     const budgets = pickWinner(current.category_budgets, payload.tables.category_budgets ?? []);
+    const templates = pickWinner(current.recurring_templates, payload.tables.recurring_templates ?? []);
 
     const mergedMembers = [
       ...current.household_members.filter((m) => !members.some((w) => w.id === m.id)),
@@ -1285,12 +1388,12 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
           `INSERT OR REPLACE INTO transactions (
             id, household_id, created_by, updated_at, is_deleted, visibility,
             account_id, category_id, type, amount, occurred_at, title, notes,
-            trip_tag, renewal_id, is_sample
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            trip_tag, renewal_id, tags, split_lines, is_sample
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             tx.id, tx.household_id, tx.created_by, tx.updated_at, tx.is_deleted, tx.visibility,
             tx.account_id, tx.category_id, tx.type, tx.amount, tx.occurred_at, tx.title,
-            tx.notes, tx.trip_tag, tx.renewal_id, tx.is_sample ?? 0,
+            tx.notes, tx.trip_tag, tx.renewal_id, JSON.stringify(tx.tags ?? []), JSON.stringify(tx.split_lines ?? []), tx.is_sample ?? 0,
           ]
         );
         mergedCount += 1;
@@ -1324,6 +1427,18 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
             b.visibility, b.category_id, b.member_id, b.monthly_amount,
             b.rollover ?? 0, b.is_sample ?? 0,
           ]
+        );
+        mergedCount += 1;
+      }
+
+      for (const tpl of templates) {
+        await txn.runAsync(
+          `INSERT OR REPLACE INTO recurring_templates (id, household_id, created_by, updated_at, is_deleted, visibility,
+            account_id, category_id, type, amount, title, notes, tags, frequency, next_due_date, last_confirmed_at, is_sample)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [tpl.id, tpl.household_id, tpl.created_by, tpl.updated_at, tpl.is_deleted, tpl.visibility,
+           tpl.account_id, tpl.category_id, tpl.type, tpl.amount, tpl.title, tpl.notes,
+           JSON.stringify(tpl.tags ?? []), tpl.frequency, tpl.next_due_date, tpl.last_confirmed_at, tpl.is_sample ?? 0]
         );
         mergedCount += 1;
       }

@@ -16,6 +16,7 @@ import {
   todayIsoDate,
 } from './finance';
 import { authorWriteError } from './members';
+import { categoryAmounts } from './ledger';
 
 /**
  * Category budgets with pace + monthly household review (#18).
@@ -107,14 +108,8 @@ export function spentForBudget(
   const scope: FilterScope = budget.member_id ?? 'combined';
   const tree = categoryTreeIds(budget.category_id, categories);
   return filterByScope(transactions, scope)
-    .filter(
-      (tx) =>
-        tx.type === 'expense' &&
-        tree.has(tx.category_id) &&
-        tx.occurred_at >= range.start &&
-        tx.occurred_at <= range.end
-    )
-    .reduce((sum, tx) => sum + tx.amount, 0);
+    .filter((tx) => tx.type === 'expense' && tx.occurred_at >= range.start && tx.occurred_at <= range.end)
+    .reduce((sum, tx) => sum + categoryAmounts(tx).filter((l) => tree.has(l.category_id)).reduce((s, l) => s + l.amount, 0), 0);
 }
 
 /**
@@ -396,9 +391,11 @@ export function monthlyReview(
     const map = new Map<string, number>();
     for (const tx of filterByScope(transactions, scope)) {
       if (tx.type !== 'expense' || tx.occurred_at < r.start || tx.occurred_at > r.end) continue;
-      const root = getRootCategory(tx.category_id, categoryMap);
-      const key = root?.id ?? tx.category_id;
-      map.set(key, (map.get(key) ?? 0) + tx.amount);
+      for (const line of categoryAmounts(tx)) {
+        const root = getRootCategory(line.category_id, categoryMap);
+        const key = root?.id ?? line.category_id;
+        map.set(key, (map.get(key) ?? 0) + line.amount);
+      }
     }
     return map;
   };

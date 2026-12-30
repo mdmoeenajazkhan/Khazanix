@@ -243,6 +243,18 @@ export function TransactionDetailSheet({
             value={accountMap.get(transaction.account_id)?.name ?? 'Account'}
           />
           {transaction.trip_tag ? <DetailLine label="Trip" value={transaction.trip_tag} /> : null}
+          {(transaction.tags?.length ?? 0) > 0 ? (
+            <DetailLine label="Tags" value={transaction.tags!.map((x) => `#${x}`).join(' ')} />
+          ) : null}
+          {(transaction.split_lines?.length ?? 0) >= 2 ? (
+            <>
+              <DetailLine label="Split" value="Across categories (total counted once)" />
+              {transaction.split_lines!.map((line, i) => (
+                <DetailLine key={i} label={getCategoryDisplayName(line.category_id, categoryMap)}
+                  value={`${currencySymbol}${line.amount.toLocaleString('en-IN')}`} />
+              ))}
+            </>
+          ) : null}
           <DetailLine
             label="Visibility"
             value={transaction.visibility === 'private' ? 'Private' : 'Shared'}

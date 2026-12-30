@@ -3,6 +3,8 @@ import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { BudgetManagerSheet, BudgetProgressRow, MonthlyReviewSheet } from '../components/BudgetSheets';
+import { RecurringSheet } from '../components/RecurringSheet';
+import { dueTemplates } from '../utils/ledger';
 import { Button } from '../components/Button';
 import { CashFlowBars, DonutChart } from '../components/Charts';
 import { RenewalDetailSheet, TransactionDetailSheet } from '../components/DetailSheets';
@@ -62,6 +64,7 @@ export function DashboardScreen({ onOpenSettings, onQuickAdd, onOpenLedgerCatego
     transactions,
     renewals,
     budgets,
+    templates,
     categories,
     scope,
     currencySymbol,
@@ -81,6 +84,8 @@ export function DashboardScreen({ onOpenSettings, onQuickAdd, onOpenLedgerCatego
   const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
   const [budgetsOpen, setBudgetsOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
+  const [recurringOpen, setRecurringOpen] = useState(false);
+  const dueDrafts = dueTemplates(templates, scope, todayIsoDate());
 
   const customValid = !dateInputError(customStart) && !dateInputError(customEnd);
   const range = useMemo(
@@ -250,6 +255,13 @@ export function DashboardScreen({ onOpenSettings, onQuickAdd, onOpenLedgerCatego
         )}
       </Card>
 
+      {dueDrafts.length > 0 ? (
+        <Card style={styles.budgetCard}>
+          <Text style={styles.rowTitle}>{dueDrafts.length} recurring {dueDrafts.length === 1 ? 'entry' : 'entries'} due to confirm</Text>
+          <Text style={styles.rowMeta}>{dueDrafts.map((x) => x.title).join(', ')} — nothing is added until you confirm.</Text>
+          <Button label="Review recurring entries" variant="secondary" onPress={() => setRecurringOpen(true)} />
+        </Card>
+      ) : null}
       <SectionHeader
         title="Budgets"
         subtitle={`${budgetRange.label} · ${scope === 'combined' ? 'household, shared spending' : 'personal spending in this view'}`}
@@ -514,6 +526,7 @@ export function DashboardScreen({ onOpenSettings, onQuickAdd, onOpenLedgerCatego
 
       <BudgetManagerSheet visible={budgetsOpen} onClose={() => setBudgetsOpen(false)} />
       <MonthlyReviewSheet visible={reviewOpen} onClose={() => setReviewOpen(false)} />
+      <RecurringSheet visible={recurringOpen} onClose={() => setRecurringOpen(false)} />
       <RenewalDetailSheet renewal={selectedRenewal} onClose={() => setSelectedRenewal(null)} />
       <TransactionDetailSheet transaction={selectedTx} onClose={() => setSelectedTx(null)} />
     </Screen>

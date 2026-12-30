@@ -14,8 +14,8 @@ import {
 import { getCategoryDisplayName } from './finance';
 import { migrateLegacySnapshot } from './members';
 
-/** v4 = #18 category_budgets table. v1–v3 backups still import (missing table defaults to no budgets). */
-export const BACKUP_SCHEMA_VERSION = 4;
+/** v5 = #20 tags/splits + recurring_templates. v1–v4 backups still import (missing defaults). */
+export const BACKUP_SCHEMA_VERSION = 5;
 
 export function nowIsoUtc(): string {
   return new Date().toISOString();
@@ -132,24 +132,37 @@ export function serializeTransactionsToCsv(
     'member',
     'visibility',
     'notes',
+    'tags',
+    'split_category',
+    'split_amount',
     'updated_at',
   ];
 
+  // #20: a split entry exports one row per line; `amount` stays the parent
+  // total on the first line only (0 on later lines) so summing `amount`
+  // never double-counts, and split_amount carries each line.
   const rows = transactions
     .filter((tx) => tx.is_deleted === 0)
     .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))
-    .map((tx) => [
+    .flatMap((tx) => {
+      const lines = (tx.split_lines?.length ?? 0) >= 2 ? tx.split_lines! : [null];
+      return lines.map((line, i) => ({ tx, line, i }));
+    })
+    .map(({ tx, line, i }) => [
       tx.id,
       tx.occurred_at,
       tx.title,
       tx.type,
-      tx.amount.toFixed(2),
+      (line && i > 0 ? 0 : tx.amount).toFixed(2),
       getCategoryDisplayName(tx.category_id, categoryMap),
       accountMap.get(tx.account_id)?.name ?? 'Unknown',
       tx.trip_tag ?? '',
       memberMap.get(tx.created_by) ?? tx.created_by,
       tx.visibility,
       tx.notes ?? '',
+      (tx.tags ?? []).join(' '),
+      line ? getCategoryDisplayName(line.category_id, categoryMap) : '',
+      line ? line.amount.toFixed(2) : '',
       tx.updated_at,
     ]);
 
@@ -182,7 +195,7 @@ const REQUIRED_TABLE_KEYS: (keyof DatabaseSnapshot)[] = [
   'attachments',
 ];
 // Added in backup v4 (#18); older backups omit it and import with none.
-const OPTIONAL_TABLE_KEYS: (keyof DatabaseSnapshot)[] = ['category_budgets'];
+const OPTIONAL_TABLE_KEYS: (keyof DatabaseSnapshot)[] = ['category_budgets', 'recurring_templates'];
 
 function isRecordWithSyncMeta(item: unknown): item is SyncMetadata {
   if (!item || typeof item !== 'object') return false;
@@ -201,7 +214,7 @@ function isRecordWithSyncMeta(item: unknown): item is SyncMetadata {
 /**
  * Strictly validates a parsed JSON backup before importing. Accepts
  * schema v1 (legacy me/spouse, migrated on the way in), v2 (M1), v3 (#19)
- * and v4 (#18 budgets; older backups import with no budgets).
+ * v4 (#18 budgets) and v5 (#20; older backups import with defaults).
  */
 export function validateBackupPayload(input: unknown): BackupPayload {
   if (!input || typeof input !== 'object') {

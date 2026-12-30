@@ -11,6 +11,7 @@ import {
   type MemberId,
   type MemberRole,
   type RecurringRenewal,
+  type RecurringTemplate,
   type Transaction,
 } from '../types/domain';
 import {
@@ -38,6 +39,7 @@ import {
   sampleAccountsToPurge,
   sampleAccountsToReflag,
 } from '../utils/onboarding';
+import { nextTemplateDue, normalizeTags, splitError } from '../utils/ledger';
 import { normalizeThemePreference } from '../utils/themePreference';
 import { generateId } from '../utils/id';
 import { createSyncMetadata, mergeRecordsLww, nowIsoUtc } from '../utils/sync';
@@ -49,6 +51,7 @@ import type {
   CreateTransactionInput,
   KhazanixRepository,
   MarkRenewalPaidOptions,
+  TemplateInput,
   UpdateAttachmentInput,
   UpdateBudgetInput,
   UpdateRenewalInput,
@@ -113,9 +116,8 @@ export class WebKhazanixRepository implements KhazanixRepository {
         // and partner roles; rewrite to member UUIDs (idempotent).
         const migrated = migrateLegacySnapshot(JSON.parse(raw) as DatabaseSnapshot);
         this.snapshot = migrated.snapshot;
-        if (!Array.isArray(this.snapshot.category_budgets)) {
-          this.snapshot.category_budgets = [];
-        }
+        if (!Array.isArray(this.snapshot.category_budgets)) this.snapshot.category_budgets = [];
+        if (!Array.isArray(this.snapshot.recurring_templates)) this.snapshot.recurring_templates = [];
         let migrationDirty = migrated.changed;
         // Catalog additions reach existing installs, idempotently (UI-3).
         const merged = mergeBaseCategories(this.snapshot.categories);
@@ -142,6 +144,7 @@ export class WebKhazanixRepository implements KhazanixRepository {
       recurring_renewals: [],
       attachments: [],
       category_budgets: [],
+      recurring_templates: [],
     };
     this.persist();
     return this.snapshot;
@@ -190,6 +193,7 @@ export class WebKhazanixRepository implements KhazanixRepository {
       ),
       attachments: [...snap.attachments].sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
       category_budgets: [...(snap.category_budgets ?? [])].sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
+      recurring_templates: [...(snap.recurring_templates ?? [])].sort((a, b) => a.next_due_date.localeCompare(b.next_due_date)),
     };
   }
 
@@ -326,6 +330,8 @@ export class WebKhazanixRepository implements KhazanixRepository {
 
   async createTransaction(input: CreateTransactionInput): Promise<Transaction> {
     this.assertCanAuthor(input.created_by);
+    const sErr = splitError(Math.abs(input.amount), input.split_lines ?? []);
+    if (sErr) throw new Error(sErr);
     const snap = this.ensureSnapshot();
     const record: Transaction = {
       ...createSyncMetadata({
@@ -342,6 +348,8 @@ export class WebKhazanixRepository implements KhazanixRepository {
       notes: input.notes?.trim() || null,
       trip_tag: input.trip_tag?.trim() || null,
       renewal_id: input.renewal_id ?? null,
+      tags: normalizeTags(input.tags ?? []),
+      split_lines: input.split_lines ?? [],
       is_sample: 0,
     };
     snap.transactions.push(record);
@@ -649,6 +657,60 @@ export class WebKhazanixRepository implements KhazanixRepository {
     this.persist();
   }
 
+  async createTemplate(input: TemplateInput): Promise<RecurringTemplate> {
+    this.assertCanAuthor(input.created_by);
+    const snap = this.ensureSnapshot();
+    const record: RecurringTemplate = {
+      ...createSyncMetadata({ id: generateId(), created_by: input.created_by, visibility: input.visibility ?? 'shared' }),
+      account_id: input.account_id, category_id: input.category_id, type: input.type,
+      amount: Math.abs(input.amount), title: input.title.trim(), notes: input.notes?.trim() || null,
+      tags: normalizeTags(input.tags ?? []), frequency: input.frequency,
+      next_due_date: input.next_due_date, last_confirmed_at: null, is_sample: 0,
+    };
+    snap.recurring_templates.push(record); this.persist(); return record;
+  }
+  async updateTemplate(id: string, input: TemplateInput): Promise<RecurringTemplate> {
+    this.assertCanAuthor(input.created_by);
+    const snap = this.ensureSnapshot();
+    const i = snap.recurring_templates.findIndex((x) => x.id === id);
+    if (i < 0) throw new Error('Template not found.');
+    const updated: RecurringTemplate = { ...snap.recurring_templates[i],
+      account_id: input.account_id, category_id: input.category_id, type: input.type,
+      amount: Math.abs(input.amount), title: input.title.trim(), notes: input.notes?.trim() || null,
+      tags: normalizeTags(input.tags ?? []), frequency: input.frequency, next_due_date: input.next_due_date,
+      visibility: input.visibility ?? snap.recurring_templates[i].visibility, updated_at: nowIsoUtc() };
+    snap.recurring_templates[i] = updated; this.persist(); return updated;
+  }
+  async softDeleteTemplate(id: string, actorId: MemberId): Promise<void> {
+    this.assertCanAuthor(actorId);
+    const t = this.ensureSnapshot().recurring_templates.find((x) => x.id === id);
+    if (t) { t.is_deleted = 1; t.updated_at = nowIsoUtc(); this.persist(); }
+  }
+  async restoreTemplate(id: string, actorId: MemberId): Promise<void> {
+    this.assertCanAuthor(actorId);
+    const t = this.ensureSnapshot().recurring_templates.find((x) => x.id === id);
+    if (t) { t.is_deleted = 0; t.updated_at = nowIsoUtc(); this.persist(); }
+  }
+  async confirmTemplate(id: string, actorId: MemberId, todayIso: string): Promise<Transaction> {
+    this.assertCanAuthor(actorId);
+    const snap = this.ensureSnapshot();
+    const t = snap.recurring_templates.find((x) => x.id === id && x.is_deleted === 0);
+    if (!t) throw new Error('Template not found.');
+    const tx = await this.createTransaction({
+      account_id: t.account_id, category_id: t.category_id, type: t.type, amount: t.amount,
+      occurred_at: t.next_due_date, title: t.title, notes: t.notes, tags: t.tags,
+      created_by: t.created_by, visibility: t.visibility,
+    });
+    t.last_confirmed_at = todayIso; t.next_due_date = nextTemplateDue(t, todayIso); t.updated_at = nowIsoUtc();
+    this.persist(); return tx;
+  }
+  async skipTemplate(id: string, actorId: MemberId, todayIso: string): Promise<void> {
+    this.assertCanAuthor(actorId);
+    const t = this.ensureSnapshot().recurring_templates.find((x) => x.id === id && x.is_deleted === 0);
+    if (!t) throw new Error('Template not found.');
+    t.next_due_date = nextTemplateDue(t, todayIso); t.updated_at = nowIsoUtc(); this.persist();
+  }
+
   async loadSampleData(): Promise<void> {
     const snap = this.ensureSnapshot();
     // Demo entries need a second member: reuse an existing non-owner, or
@@ -679,12 +741,14 @@ export class WebKhazanixRepository implements KhazanixRepository {
     snap.transactions = mergeRecordsLww(snap.transactions, sample.transactions);
     snap.attachments = mergeRecordsLww(snap.attachments, sample.attachments);
     snap.category_budgets = mergeRecordsLww(snap.category_budgets, sample.category_budgets);
+    snap.recurring_templates = mergeRecordsLww(snap.recurring_templates, sample.recurring_templates ?? []);
     this.persist();
   }
 
   async clearSampleData(): Promise<void> {
     const snap = this.ensureSnapshot();
     snap.category_budgets = snap.category_budgets.filter((b) => b.is_sample !== 1);
+    snap.recurring_templates = snap.recurring_templates.filter((x) => x.is_sample !== 1);
     snap.attachments = snap.attachments.filter((a) => a.is_sample !== 1);
     snap.transactions = snap.transactions.filter((t) => t.is_sample !== 1);
     snap.recurring_renewals = snap.recurring_renewals.filter((r) => r.is_sample !== 1);
@@ -707,6 +771,7 @@ export class WebKhazanixRepository implements KhazanixRepository {
     snap.transactions = mergeRecordsLww(snap.transactions, payload.tables.transactions);
     snap.attachments = mergeRecordsLww(snap.attachments, payload.tables.attachments);
     snap.category_budgets = mergeRecordsLww(snap.category_budgets, payload.tables.category_budgets ?? []);
+    snap.recurring_templates = mergeRecordsLww(snap.recurring_templates, payload.tables.recurring_templates ?? []);
     this.persist();
 
     const mergedCount =
@@ -717,7 +782,8 @@ export class WebKhazanixRepository implements KhazanixRepository {
       payload.tables.recurring_renewals.length +
       payload.tables.transactions.length +
       payload.tables.attachments.length +
-      (payload.tables.category_budgets?.length ?? 0);
+      (payload.tables.category_budgets?.length ?? 0) +
+      (payload.tables.recurring_templates?.length ?? 0);
     return { mergedCount };
   }
 }

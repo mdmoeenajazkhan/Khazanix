@@ -13,6 +13,7 @@ import {
   type SyncMetadata,
   type Transaction,
 } from '../types/domain';
+import { categoryAmounts, normalizeTags } from './ledger';
 
 const MONTHS_BY_FREQUENCY: Record<RenewalFrequency, number> = {
   monthly: 1,
@@ -271,12 +272,13 @@ export function computeDashboardMetrics(
     if (tx.type === 'income') {
       totalIncome += tx.amount;
     } else {
-      totalExpenses += tx.amount;
-      const root = getRootCategory(tx.category_id, categoryMap) ?? categoryMap.get(tx.category_id);
+      totalExpenses += tx.amount; // parent total once (#20 splits)
+      for (const line of categoryAmounts(tx)) {
+      const root = getRootCategory(line.category_id, categoryMap) ?? categoryMap.get(line.category_id);
       const key = root?.id ?? 'uncategorized';
       const existing = spendByRootCategory.get(key);
       if (existing) {
-        existing.amount += tx.amount;
+        existing.amount += line.amount;
       } else {
         spendByRootCategory.set(key, {
           category: root ?? {
@@ -293,8 +295,9 @@ export function computeDashboardMetrics(
             color: '#94A3B8',
             is_sample: 0,
           },
-          amount: tx.amount,
+          amount: line.amount,
         });
+      }
       }
     }
   }
@@ -464,11 +467,13 @@ export function computeHomeInsight(
   const byCategory = new Map<string, { name: string; amount: number }>();
   const byTrip = new Map<string, number>();
   for (const tx of expenses) {
-    const root = getRootCategory(tx.category_id, categoryMap);
+    for (const line of categoryAmounts(tx)) {
+    const root = getRootCategory(line.category_id, categoryMap);
     const name = root?.name ?? 'Other';
     const existing = byCategory.get(name);
-    if (existing) existing.amount += tx.amount;
-    else byCategory.set(name, { name, amount: tx.amount });
+    if (existing) existing.amount += line.amount;
+    else byCategory.set(name, { name, amount: line.amount });
+    }
     if (tx.trip_tag) byTrip.set(tx.trip_tag, (byTrip.get(tx.trip_tag) ?? 0) + tx.amount);
   }
   const topCategoryEntry = [...byCategory.values()].sort((a, b) => b.amount - a.amount)[0];
@@ -629,6 +634,7 @@ export interface LedgerFilters {
   /** Root or leaf category id; matches the category and its children. */
   categoryId?: string | null;
   accountId?: string | null;
+  tag?: string | null;
 }
 
 /** Ledger search + filter combination over already scope-filtered rows. */
@@ -645,18 +651,21 @@ export function filterLedgerTransactions(
     if (filters.type && filters.type !== 'all' && tx.type !== filters.type) return false;
     if (filters.tripTag && tx.trip_tag !== filters.tripTag) return false;
     if (filters.accountId && tx.account_id !== filters.accountId) return false;
+    if (filters.tag && !(tx.tags ?? []).includes(filters.tag)) return false;
     if (filters.categoryId) {
-      const root = getRootCategory(tx.category_id, categoryMap);
-      if (tx.category_id !== filters.categoryId && root?.id !== filters.categoryId) return false;
+      const match = categoryAmounts(tx).some((line) => {
+        const root = getRootCategory(line.category_id, categoryMap);
+        return line.category_id === filters.categoryId || root?.id === filters.categoryId;
+      });
+      if (!match) return false;
     }
     if (!q) return true;
-    return (
-      tx.title.toLowerCase().includes(q) ||
-      getCategoryDisplayName(tx.category_id, categoryMap).toLowerCase().includes(q) ||
-      (accountMap.get(tx.account_id)?.name ?? '').toLowerCase().includes(q) ||
-      (tx.trip_tag?.toLowerCase().includes(q) ?? false) ||
-      (tx.notes?.toLowerCase().includes(q) ?? false)
-    );
+    const haystack = [
+      tx.title, tx.notes ?? '', tx.trip_tag ?? '', (tx.tags ?? []).join(' '),
+      accountMap.get(tx.account_id)?.name ?? '',
+      ...categoryAmounts(tx).map((l) => getCategoryDisplayName(l.category_id, categoryMap)),
+    ].join(' ').toLowerCase();
+    return q.split(/\s+/).every((token) => haystack.includes(token.replace(/^#/, '')));
   });
 }
 
@@ -709,6 +718,8 @@ export interface TransactionEditFields {
   notes: string | null;
   trip_tag: string | null;
   visibility: Transaction['visibility'];
+  tags?: string[];
+  split_lines?: Transaction['split_lines'];
 }
 
 /**
@@ -731,6 +742,8 @@ export function applyTransactionUpdate(
     notes: fields.notes?.trim() || null,
     trip_tag: fields.trip_tag?.trim() || null,
     visibility: fields.visibility,
+    tags: normalizeTags(fields.tags ?? existing.tags ?? []),
+    split_lines: fields.split_lines ?? existing.split_lines ?? [],
     updated_at: updatedAt,
   };
 }

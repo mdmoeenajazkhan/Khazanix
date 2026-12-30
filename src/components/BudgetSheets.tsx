@@ -21,7 +21,8 @@ import {
   shiftMonth,
   type BudgetProgress,
 } from '../utils/budgets';
-import { formatCurrency, getCategoryDisplayName } from '../utils/finance';
+import { filterByScope, formatCurrency, getCategoryDisplayName } from '../utils/finance';
+import { tagTotals } from '../utils/ledger';
 import { formatAmountInput, parseAmountInput } from '../utils/input';
 
 /**
@@ -443,6 +444,9 @@ export function MonthlyReviewSheet({
               {review.renewalsUpcoming.map((r) => `${r.title} (${fmt(r.amount)})`).join(', ')}.
             </Text>
           ) : null}
+          {tagTotals(filterByScope(transactions, scope).filter((x) => x.occurred_at >= range.start && x.occurred_at <= range.end)).slice(0, 3).map((x) => (
+            <Text key={x.tag} style={styles.hint}>#{x.tag}: {fmt(x.amount)} across {x.count} {x.count === 1 ? 'entry' : 'entries'}.</Text>
+          ))}
           {review.topTrip ? (
             <Text style={styles.hint}>
               Biggest trip/event: {review.topTrip.tag} ({fmt(review.topTrip.amount)}).

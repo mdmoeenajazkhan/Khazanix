@@ -17,6 +17,7 @@ export type AccountType = 'bank' | 'credit_card' | 'cash' | 'upi';
 export type CategoryKind = 'income' | 'expense';
 export type TransactionType = 'income' | 'expense';
 export type RenewalFrequency = 'monthly' | 'quarterly' | 'half_yearly' | 'annual';
+export type TemplateFrequency = 'weekly' | 'monthly';
 export type AttachmentType = 'receipt' | 'policy' | 'invoice' | 'note';
 export type LinkedEntityType = 'transaction' | 'renewal';
 
@@ -68,6 +69,7 @@ export interface Category extends SyncMetadata {
   is_sample: 0 | 1;
 }
 
+export interface SplitLine { category_id: string; amount: number; note?: string | null; }
 export interface Transaction extends SyncMetadata {
   account_id: string;
   category_id: string;
@@ -78,6 +80,10 @@ export interface Transaction extends SyncMetadata {
   notes: string | null;
   trip_tag: string | null;
   renewal_id: string | null;
+  /** Free-form tags (#20), normalised lowercase without '#'. */
+  tags?: string[];
+  /** Split lines (#20) summing exactly to amount; empty/absent = not split. Parent category_id = first line. */
+  split_lines?: SplitLine[];
   is_sample: 0 | 1;
 }
 
@@ -114,6 +120,12 @@ export interface CategoryBudget extends SyncMetadata {
   is_sample: 0 | 1;
 }
 
+/** Recurring entry template (#20): generates drafts for confirm, never posts silently. */
+export interface RecurringTemplate extends SyncMetadata {
+  account_id: string; category_id: string; type: TransactionType; amount: number;
+  title: string; notes: string | null; tags: string[]; frequency: TemplateFrequency;
+  next_due_date: string; last_confirmed_at: string | null; is_sample: 0 | 1;
+}
 export interface Attachment extends SyncMetadata {
   title: string;
   attachment_type: AttachmentType;
@@ -155,6 +167,7 @@ export interface DatabaseSnapshot {
   recurring_renewals: RecurringRenewal[];
   attachments: Attachment[];
   category_budgets: CategoryBudget[];
+  recurring_templates: RecurringTemplate[];
 }
 
 export interface BackupPayload {

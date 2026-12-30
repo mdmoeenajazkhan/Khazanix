@@ -428,6 +428,39 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_budgets_category_member ON category_budgets (category_id, member_id);
     `,
   },
+  {
+    version: 5,
+    name: '005_tags_splits_templates',
+    // #20: tags + split lines as JSON columns on transactions (documented
+    // in docs/SCHEMA.md), recurring_templates table with sync metadata.
+    sql: `
+      ALTER TABLE transactions ADD COLUMN tags TEXT;
+      ALTER TABLE transactions ADD COLUMN split_lines TEXT;
+      CREATE TABLE IF NOT EXISTS recurring_templates (
+        id TEXT PRIMARY KEY NOT NULL,
+        household_id TEXT NOT NULL,
+        created_by TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
+        updated_at TEXT NOT NULL,
+        is_deleted INTEGER NOT NULL DEFAULT 0 CHECK (is_deleted IN (0, 1)),
+        visibility TEXT NOT NULL DEFAULT 'shared' CHECK (visibility IN ('shared', 'private')),
+        account_id TEXT NOT NULL,
+        category_id TEXT NOT NULL,
+        type TEXT NOT NULL CHECK (type IN ('income', 'expense')),
+        amount REAL NOT NULL CHECK (amount > 0),
+        title TEXT NOT NULL,
+        notes TEXT,
+        tags TEXT,
+        frequency TEXT NOT NULL CHECK (frequency IN ('weekly', 'monthly')),
+        next_due_date TEXT NOT NULL,
+        last_confirmed_at TEXT,
+        is_sample INTEGER NOT NULL DEFAULT 0 CHECK (is_sample IN (0, 1)),
+        FOREIGN KEY (household_id) REFERENCES households(id) ON DELETE CASCADE,
+        FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE RESTRICT,
+        FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE RESTRICT
+      );
+      CREATE INDEX IF NOT EXISTS idx_templates_household_due ON recurring_templates (household_id, next_due_date);
+    `,
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

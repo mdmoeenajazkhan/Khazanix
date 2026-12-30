@@ -80,6 +80,8 @@ create table if not exists public.transactions (
   notes text,
   trip_tag text,
   renewal_id uuid,
+  tags jsonb not null default '[]'::jsonb,
+  split_lines jsonb not null default '[]'::jsonb,
   is_sample smallint not null default 0 check (is_sample in (0, 1))
 );
 
@@ -158,6 +160,28 @@ create table if not exists public.category_budgets (
 create index if not exists idx_budgets_household_updated on public.category_budgets (household_id, updated_at);
 create index if not exists idx_budgets_category_member on public.category_budgets (category_id, member_id);
 
+-- #20 recurring entry templates (drafts for user confirm, never silent posting)
+create table if not exists public.recurring_templates (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households(id) on delete cascade,
+  created_by text not null check (created_by in ('me', 'spouse')) default 'me',
+  updated_at timestamptz not null default now(),
+  is_deleted smallint not null default 0 check (is_deleted in (0, 1)),
+  visibility text not null default 'shared' check (visibility in ('shared', 'private')),
+  account_id uuid not null references public.accounts(id) on delete restrict,
+  category_id uuid not null references public.categories(id) on delete restrict,
+  type text not null check (type in ('income', 'expense')),
+  amount numeric(14,2) not null check (amount > 0),
+  title text not null,
+  notes text,
+  tags jsonb not null default '[]'::jsonb,
+  frequency text not null check (frequency in ('weekly', 'monthly')),
+  next_due_date date not null,
+  last_confirmed_at date,
+  is_sample smallint not null default 0 check (is_sample in (0, 1))
+);
+create index if not exists idx_templates_household_due on public.recurring_templates (household_id, next_due_date);
+
 -- =============================================================================
 -- Helper Functions for Row-Level Security (RLS)
 -- =============================================================================
@@ -205,6 +229,7 @@ alter table public.transactions enable row level security;
 alter table public.recurring_renewals enable row level security;
 alter table public.attachments enable row level security;
 alter table public.category_budgets enable row level security;
+alter table public.recurring_templates enable row level security;
 
 -- Households: members can read; owner can update
 create policy "households_select_member"
@@ -381,6 +406,27 @@ create policy "category_budgets_insert_member"
 
 create policy "category_budgets_update_member"
   on public.category_budgets for update
+  using (
+    public.is_household_member(household_id)
+    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+  )
+  with check (public.is_household_member(household_id));
+
+-- Recurring templates (shared household; private templates creator-only)
+create policy "recurring_templates_select_household"
+  on public.recurring_templates for select
+  using (
+    public.is_household_member(household_id)
+    and (visibility = 'shared' or created_by = public.current_member_key(household_id))
+  );
+create policy "recurring_templates_insert_member"
+  on public.recurring_templates for insert
+  with check (
+    public.is_household_member(household_id)
+    and created_by = public.current_member_key(household_id)
+  );
+create policy "recurring_templates_update_member"
+  on public.recurring_templates for update
   using (
     public.is_household_member(household_id)
     and (visibility = 'shared' or created_by = public.current_member_key(household_id))
