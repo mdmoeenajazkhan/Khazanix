@@ -4,10 +4,12 @@ import { repository } from '../db';
 import type {
   CreateAccountInput,
   CreateAttachmentInput,
+  CreateBudgetInput,
   CreateRenewalInput,
   CreateTransactionInput,
   MarkRenewalPaidOptions,
   UpdateAttachmentInput,
+  UpdateBudgetInput,
   UpdateRenewalInput,
   UpdateTransactionInput,
 } from '../db/repository';
@@ -18,6 +20,7 @@ import {
   type Attachment,
   type BackupPayload,
   type Category,
+  type CategoryBudget,
   type DatabaseSnapshot,
   type DevicePreferences,
   type FilterScope,
@@ -45,6 +48,7 @@ const EMPTY_SNAPSHOT: DatabaseSnapshot = {
   transactions: [],
   recurring_renewals: [],
   attachments: [],
+  category_budgets: [],
 };
 
 const DEFAULT_PREFS: DevicePreferences = {
@@ -75,6 +79,7 @@ interface AppDataContextValue {
   transactions: Transaction[];
   renewals: RecurringRenewal[];
   attachments: Attachment[];
+  budgets: CategoryBudget[];
   prefs: DevicePreferences;
   scope: FilterScope;
   setScope: (scope: FilterScope) => void;
@@ -108,6 +113,10 @@ interface AppDataContextValue {
   updateAttachment: (input: UpdateAttachmentInput) => Promise<void>;
   deleteAttachment: (id: string) => Promise<void>;
   restoreAttachment: (id: string) => Promise<void>;
+  createBudget: (input: CreateBudgetInput) => Promise<CategoryBudget>;
+  updateBudget: (input: UpdateBudgetInput) => Promise<void>;
+  deleteBudget: (id: string) => Promise<void>;
+  restoreBudget: (id: string) => Promise<void>;
   loadSampleData: () => Promise<void>;
   clearSampleData: () => Promise<void>;
   importBackup: (payload: BackupPayload) => Promise<{ mergedCount: number }>;
@@ -201,6 +210,11 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     [snapshot.attachments]
   );
 
+  const budgets = useMemo(
+    () => activeRecords(snapshot.category_budgets ?? []),
+    [snapshot.category_budgets]
+  );
+
   // #19: keep local reminder schedules in sync with renewals + the
   // device toggle. Add/edit/mark-paid/delete all refresh the snapshot,
   // so this one effect covers every reschedule case.
@@ -219,8 +233,9 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       accounts.some((a) => a.is_sample === 1) ||
       transactions.some((t) => t.is_sample === 1) ||
       renewals.some((r) => r.is_sample === 1) ||
-      attachments.some((a) => a.is_sample === 1),
-    [accounts, transactions, renewals, attachments]
+      attachments.some((a) => a.is_sample === 1) ||
+      budgets.some((b) => b.is_sample === 1),
+    [accounts, transactions, renewals, attachments, budgets]
   );
 
   const getMemberLabel = useCallback(
@@ -255,6 +270,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       transactions,
       renewals,
       attachments,
+      budgets,
       prefs,
       scope,
       setScope,
@@ -375,6 +391,23 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         await repository.restoreAttachment(id);
         await refresh();
       },
+      createBudget: async (input) => {
+        const budget = await repository.createBudget(input);
+        await refresh();
+        return budget;
+      },
+      updateBudget: async (input) => {
+        await repository.updateBudget(input);
+        await refresh();
+      },
+      deleteBudget: async (id) => {
+        await repository.softDeleteBudget(id, activeMember?.id ?? prefs.active_member_id);
+        await refresh();
+      },
+      restoreBudget: async (id) => {
+        await repository.restoreBudget(id, activeMember?.id ?? prefs.active_member_id);
+        await refresh();
+      },
       loadSampleData: async () => {
         await repository.loadSampleData();
         await refresh();
@@ -401,6 +434,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       transactions,
       renewals,
       attachments,
+      budgets,
       prefs,
       scope,
       getMemberLabel,

@@ -2,6 +2,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { BudgetManagerSheet, BudgetProgressRow, MonthlyReviewSheet } from '../components/BudgetSheets';
+import { Button } from '../components/Button';
 import { CashFlowBars, DonutChart } from '../components/Charts';
 import { RenewalDetailSheet, TransactionDetailSheet } from '../components/DetailSheets';
 import { DateField } from '../components/Fields';
@@ -31,6 +33,7 @@ import {
   type PeriodKey,
 } from '../utils/finance';
 import { dateInputError } from '../utils/input';
+import { budgetProgress, budgetTotals, monthRangeOf, scopeMonthlyReserve } from '../utils/budgets';
 import { reserveHealth } from '../utils/reminders';
 import { Chip } from '../components/Chip';
 
@@ -58,6 +61,7 @@ export function DashboardScreen({ onOpenSettings, onQuickAdd, onOpenLedgerCatego
     accounts,
     transactions,
     renewals,
+    budgets,
     categories,
     scope,
     currencySymbol,
@@ -75,6 +79,8 @@ export function DashboardScreen({ onOpenSettings, onQuickAdd, onOpenLedgerCatego
   const [customTouched, setCustomTouched] = useState(false);
   const [selectedRenewal, setSelectedRenewal] = useState<RecurringRenewal | null>(null);
   const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
+  const [budgetsOpen, setBudgetsOpen] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
 
   const customValid = !dateInputError(customStart) && !dateInputError(customEnd);
   const range = useMemo(
@@ -119,6 +125,16 @@ export function DashboardScreen({ onOpenSettings, onQuickAdd, onOpenLedgerCatego
           ? 'this financial year'
           : 'in this period';
   const topCategories = metrics.categoryBreakdown.slice(0, 5);
+  const budgetRange = useMemo(() => monthRangeOf(new Date()), []);
+  const budgetRows = useMemo(
+    () => budgetProgress(budgets, transactions, categories, scope, budgetRange),
+    [budgets, transactions, categories, scope, budgetRange]
+  );
+  const budgetSummary = useMemo(() => budgetTotals(budgetRows), [budgetRows]);
+  const reserveMonthly = useMemo(
+    () => scopeMonthlyReserve(renewals, scope),
+    [renewals, scope]
+  );
 
   if (loading) {
     return (
@@ -232,6 +248,55 @@ export function DashboardScreen({ onOpenSettings, onQuickAdd, onOpenLedgerCatego
         ) : (
           <Text style={styles.insight}>No spend logged {periodNoun} yet.</Text>
         )}
+      </Card>
+
+      <SectionHeader
+        title="Budgets"
+        subtitle={`${budgetRange.label} · ${scope === 'combined' ? 'household, shared spending' : 'personal spending in this view'}`}
+      />
+      <Card style={styles.budgetCard}>
+        {budgetRows.length === 0 ? (
+          <EmptyState
+            title="No budgets yet"
+            description="Set a monthly amount for a category and see the pace as the month goes."
+            icon="pie-chart-outline"
+            ctaLabel="Set a budget"
+            onCtaPress={() => setBudgetsOpen(true)}
+          />
+        ) : (
+          <>
+            <Text style={styles.rowTitle}>
+              {fmt(budgetSummary.spent)} of {fmt(budgetSummary.budgeted)} budgeted
+              {budgetSummary.left >= 0
+                ? ` · ${fmt(budgetSummary.left)} left`
+                : ` · ${fmt(Math.abs(budgetSummary.left))} over`}
+            </Text>
+            {budgetRows.slice(0, 3).map((row) => (
+              <BudgetProgressRow key={row.budget.id} progress={row} onPress={() => setBudgetsOpen(true)} />
+            ))}
+            {budgetRows.length > 3 ? (
+              <Text style={styles.rowMeta}>+{budgetRows.length - 3} more in Manage budgets</Text>
+            ) : null}
+          </>
+        )}
+        <Text style={styles.rowMeta}>
+          Monthly picture: {fmt(budgetSummary.budgeted)} budgeted
+          {reserveMonthly > 0 ? ` + ${fmt(reserveMonthly)}/mo set aside for renewals` : ''}.
+        </Text>
+        <View style={styles.budgetActions}>
+          <Button
+            label="Manage budgets"
+            variant="secondary"
+            onPress={() => setBudgetsOpen(true)}
+            accessibilityLabel="Manage budgets"
+          />
+          <Button
+            label="Monthly review"
+            variant="secondary"
+            onPress={() => setReviewOpen(true)}
+            accessibilityLabel="Open monthly household review"
+          />
+        </View>
       </Card>
 
       <SectionHeader title="Accounts" subtitle={balancesSubtitle} />
@@ -447,6 +512,8 @@ export function DashboardScreen({ onOpenSettings, onQuickAdd, onOpenLedgerCatego
         </Card>
       )}
 
+      <BudgetManagerSheet visible={budgetsOpen} onClose={() => setBudgetsOpen(false)} />
+      <MonthlyReviewSheet visible={reviewOpen} onClose={() => setReviewOpen(false)} />
       <RenewalDetailSheet renewal={selectedRenewal} onClose={() => setSelectedRenewal(null)} />
       <TransactionDetailSheet transaction={selectedTx} onClose={() => setSelectedTx(null)} />
     </Screen>
@@ -519,6 +586,8 @@ const createStyles = (colors: ThemeColors) =>
     rowTitle: { ...typography.bodyStrong, color: colors.text },
     rowMeta: { ...typography.caption, color: colors.textMuted, marginTop: 2 },
     rowRight: { alignItems: 'flex-end', gap: 4 },
+    budgetCard: { gap: spacing.sm },
+    budgetActions: { flexDirection: 'row', gap: spacing.sm, flexWrap: 'wrap' },
     recentCard: { paddingVertical: spacing.xs },
     recentTrailing: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   });

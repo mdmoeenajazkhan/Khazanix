@@ -6,6 +6,7 @@ import {
   type Account,
   type Attachment,
   type Category,
+  type CategoryBudget,
   type DatabaseSnapshot,
   type Household,
   type HouseholdMember,
@@ -288,6 +289,7 @@ export function buildSampleData(
   transactions: Transaction[];
   recurring_renewals: RecurringRenewal[];
   attachments: Attachment[];
+  category_budgets: CategoryBudget[];
 } {
   const ts = nowIsoUtc();
 
@@ -588,7 +590,28 @@ export function buildSampleData(
     },
   ];
 
-  return { accounts: buildSampleAccounts(ts, secondMemberId), transactions, recurring_renewals, attachments };
+  // Sample budgets (#18): household Food & Dining + Home & Living, so the
+  // Home budget strip and monthly review demo with real pace numbers.
+  const category_budgets: CategoryBudget[] = [
+    {
+      ...createSyncMetadata({ id: '60000000-0000-4000-8000-000000000001', updated_at: ts, created_by: BASE_IDS.memberOwner }),
+      category_id: BASE_IDS.catFood,
+      member_id: null,
+      monthly_amount: 12000,
+      rollover: 0,
+      is_sample: 1,
+    },
+    {
+      ...createSyncMetadata({ id: '60000000-0000-4000-8000-000000000002', updated_at: ts, created_by: BASE_IDS.memberOwner }),
+      category_id: BASE_IDS.catHome,
+      member_id: null,
+      monthly_amount: 45000,
+      rollover: 1,
+      is_sample: 1,
+    },
+  ];
+
+  return { accounts: buildSampleAccounts(ts, secondMemberId), transactions, recurring_renewals, attachments, category_budgets };
 }
 
 /**

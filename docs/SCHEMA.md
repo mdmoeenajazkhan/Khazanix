@@ -1,7 +1,7 @@
 # Database Schema — Khazanix
 
 This document is the source of truth for parity between:
-- **Local SQLite:** [`src/db/schema.ts`](../src/db/schema.ts) (`expo-sqlite`, version `3` — #19 reminder opt-out + vault expiry; v2 was M1 N-member local model, v1 the fixed `me`/`spouse` schema)
+- **Local SQLite:** [`src/db/schema.ts`](../src/db/schema.ts) (`expo-sqlite`, version `4` — #18 category budgets; v3 was #19 reminder opt-out + vault expiry, v2 M1 N-member local model, v1 the fixed `me`/`spouse` schema)
 - **Cloud PostgreSQL + RLS Draft:** [`supabase/migrations/001_init.sql`](../supabase/migrations/001_init.sql)
 
 ## Shared Sync Metadata Columns (Required on Every Table)
@@ -41,8 +41,8 @@ Migration v2 rebuilds all 7 tables dropping the v1 `('me', 'spouse')` CHECKs,
 rewrites `created_by` `me` → owner member id / `spouse` → second member id,
 and maps role `partner` → `member` (D-4: the former fixed spouse is a normal
 member). Web `localStorage` snapshots and v1 JSON backups migrate the same
-way (`src/utils/members.ts`); backup `schema_version` is now `3`, v1/v2 imports
-still accepted.
+way (`src/utils/members.ts`); backup `schema_version` is now `4` (#18 budgets), v1–v3 imports
+still accepted (older backups import with no budgets).
 
 ### 3. `accounts`
 Financial accounts used for transactions and renewals.
@@ -120,12 +120,28 @@ Receipts, invoices, insurance policies, and metadata notes linked to transaction
 - `is_sample` (`INTEGER` / `smallint`, NOT NULL, default `0`)
 - Postgres-only: `storage_path` (`TEXT`, nullable — Supabase Storage path for Phase 2/3)
 
+### 8. `category_budgets`
+Monthly spending budgets (#18, schema v4). A household budget
+(`member_id` NULL) is evaluated in Combined scope against shared spend
+only; a personal budget (`member_id` set) only in that member's scope
+against their own spend including private entries — the two never mix.
+Parent-category budgets include child-category spend; totals count only
+the outermost budgeted category. Rollover carries last month's unspent
+amount into this month only.
+- `category_id` (`TEXT` / `uuid`, NOT NULL FK → `categories.id`, expense categories only)
+- `member_id` (`TEXT` / `uuid`, nullable FK → `household_members.id`; NULL = household budget)
+- `monthly_amount` (`REAL` / `numeric(14,2)`, NOT NULL, `> 0`)
+- `rollover` (`INTEGER` / `smallint`, NOT NULL, default `0`)
+- `is_sample` (`INTEGER` / `smallint`, NOT NULL, default `0`)
+- One active budget per (category, member-or-household), enforced in both repositories.
+
 ## Indexes
 - `(household_id, updated_at)` on all syncable domain tables for delta queries.
 - `(household_id, occurred_at DESC)` and `(trip_tag)` on `transactions`.
 - `(household_id, next_due_date ASC)` on `recurring_renewals`.
 - `(linked_entity_type, linked_entity_id)` on `attachments`.
 - `(household_id, status)` on `household_members`.
+- `(category_id, member_id)` on `category_budgets`.
 
 ## Note on Local Device Preferences
 Device-only flags (`last_used_account_id`, `active_member_id`, `biometric_lock_enabled`, `has_initialized_seed`, `has_completed_onboarding`, `theme_preference`) are stored in `expo-sqlite/kv-store` (not a synced domain table). `active_member_id` is who is holding this device, not an identity; legacy `active_member_key` (`me`/`spouse`) migrates on read.

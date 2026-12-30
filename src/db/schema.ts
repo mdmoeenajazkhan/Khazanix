@@ -401,6 +401,33 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE attachments ADD COLUMN expiry_date TEXT;
     `,
   },
+  {
+    version: 4,
+    name: '004_category_budgets',
+    // #18: monthly category budgets. member_id NULL = household budget
+    // (Combined scope, shared spend); set = personal budget (that
+    // member's scope only). Sync metadata on the table like every other.
+    sql: `
+      CREATE TABLE IF NOT EXISTS category_budgets (
+        id TEXT PRIMARY KEY NOT NULL,
+        household_id TEXT NOT NULL,
+        created_by TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
+        updated_at TEXT NOT NULL,
+        is_deleted INTEGER NOT NULL DEFAULT 0 CHECK (is_deleted IN (0, 1)),
+        visibility TEXT NOT NULL DEFAULT 'shared' CHECK (visibility IN ('shared', 'private')),
+        category_id TEXT NOT NULL,
+        member_id TEXT,
+        monthly_amount REAL NOT NULL CHECK (monthly_amount > 0),
+        rollover INTEGER NOT NULL DEFAULT 0 CHECK (rollover IN (0, 1)),
+        is_sample INTEGER NOT NULL DEFAULT 0 CHECK (is_sample IN (0, 1)),
+        FOREIGN KEY (household_id) REFERENCES households(id) ON DELETE CASCADE,
+        FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE RESTRICT,
+        FOREIGN KEY (member_id) REFERENCES household_members(id) ON DELETE SET NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_budgets_household_updated ON category_budgets (household_id, updated_at);
+      CREATE INDEX IF NOT EXISTS idx_budgets_category_member ON category_budgets (category_id, member_id);
+    `,
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

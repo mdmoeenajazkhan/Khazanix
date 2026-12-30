@@ -14,8 +14,8 @@ import {
 import { getCategoryDisplayName } from './finance';
 import { migrateLegacySnapshot } from './members';
 
-/** v3 = #19 reminders_enabled + vault expiry_date. v1/v2 backups still import (missing fields default on). */
-export const BACKUP_SCHEMA_VERSION = 3;
+/** v4 = #18 category_budgets table. v1–v3 backups still import (missing table defaults to no budgets). */
+export const BACKUP_SCHEMA_VERSION = 4;
 
 export function nowIsoUtc(): string {
   return new Date().toISOString();
@@ -181,6 +181,8 @@ const REQUIRED_TABLE_KEYS: (keyof DatabaseSnapshot)[] = [
   'recurring_renewals',
   'attachments',
 ];
+// Added in backup v4 (#18); older backups omit it and import with none.
+const OPTIONAL_TABLE_KEYS: (keyof DatabaseSnapshot)[] = ['category_budgets'];
 
 function isRecordWithSyncMeta(item: unknown): item is SyncMetadata {
   if (!item || typeof item !== 'object') return false;
@@ -198,7 +200,8 @@ function isRecordWithSyncMeta(item: unknown): item is SyncMetadata {
 
 /**
  * Strictly validates a parsed JSON backup before importing. Accepts
- * schema v1 (legacy me/spouse, migrated on the way in), v2 (M1) and v3 (#19).
+ * schema v1 (legacy me/spouse, migrated on the way in), v2 (M1), v3 (#19)
+ * and v4 (#18 budgets; older backups import with no budgets).
  */
 export function validateBackupPayload(input: unknown): BackupPayload {
   if (!input || typeof input !== 'object') {
@@ -222,6 +225,21 @@ export function validateBackupPayload(input: unknown): BackupPayload {
     const arr = tables[key];
     if (!Array.isArray(arr)) {
       throw new Error(`Invalid backup file: missing array for table "${key}".`);
+    }
+    for (const row of arr) {
+      if (!isRecordWithSyncMeta(row)) {
+        throw new Error(`Invalid backup file: row in "${key}" is missing required sync metadata.`);
+      }
+    }
+  }
+  for (const key of OPTIONAL_TABLE_KEYS) {
+    const arr = tables[key];
+    if (arr === undefined) {
+      tables[key] = [];
+      continue;
+    }
+    if (!Array.isArray(arr)) {
+      throw new Error(`Invalid backup file: table "${key}" must be an array.`);
     }
     for (const row of arr) {
       if (!isRecordWithSyncMeta(row)) {
