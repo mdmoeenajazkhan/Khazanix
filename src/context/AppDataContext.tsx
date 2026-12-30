@@ -6,9 +6,14 @@ import type {
   CreateAttachmentInput,
   CreateBudgetInput,
   CreateRenewalInput,
+  ContributionInput,
   CreateTransactionInput,
+  GoalInput,
   MarkRenewalPaidOptions,
+  SnapshotInput,
   TemplateInput,
+  UpdateGoalInput,
+  WealthInput,
   UpdateAttachmentInput,
   UpdateBudgetInput,
   UpdateRenewalInput,
@@ -25,7 +30,11 @@ import {
   type DatabaseSnapshot,
   type DevicePreferences,
   type FilterScope,
+  type GoalContribution,
   type Household,
+  type NetWorthSnapshot,
+  type SavingsGoal,
+  type WealthItem,
   type HouseholdMember,
   type MemberId,
   type MemberRole,
@@ -52,6 +61,10 @@ const EMPTY_SNAPSHOT: DatabaseSnapshot = {
   attachments: [],
   category_budgets: [],
   recurring_templates: [],
+  savings_goals: [],
+  goal_contributions: [],
+  wealth_items: [],
+  net_worth_snapshots: [],
 };
 
 const DEFAULT_PREFS: DevicePreferences = {
@@ -85,6 +98,10 @@ interface AppDataContextValue {
   attachments: Attachment[];
   budgets: CategoryBudget[];
   templates: RecurringTemplate[];
+  goals: SavingsGoal[];
+  contributions: GoalContribution[];
+  wealthItems: WealthItem[];
+  netWorthSnapshots: NetWorthSnapshot[];
   prefs: DevicePreferences;
   scope: FilterScope;
   setScope: (scope: FilterScope) => void;
@@ -128,6 +145,19 @@ interface AppDataContextValue {
   restoreTemplate: (id: string) => Promise<void>;
   confirmTemplate: (id: string) => Promise<Transaction>;
   skipTemplate: (id: string) => Promise<void>;
+  createGoal: (input: GoalInput) => Promise<SavingsGoal>;
+  updateGoal: (input: UpdateGoalInput) => Promise<void>;
+  deleteGoal: (id: string) => Promise<void>;
+  restoreGoal: (id: string) => Promise<void>;
+  addContribution: (input: ContributionInput) => Promise<GoalContribution>;
+  deleteContribution: (id: string) => Promise<void>;
+  restoreContribution: (id: string) => Promise<void>;
+  createWealthItem: (input: WealthInput) => Promise<WealthItem>;
+  updateWealthItem: (id: string, input: WealthInput) => Promise<void>;
+  deleteWealthItem: (id: string) => Promise<void>;
+  restoreWealthItem: (id: string) => Promise<void>;
+  saveNetWorthSnapshot: (input: SnapshotInput) => Promise<NetWorthSnapshot>;
+  deleteSnapshot: (id: string) => Promise<void>;
   loadSampleData: () => Promise<void>;
   clearSampleData: () => Promise<void>;
   importBackup: (payload: BackupPayload) => Promise<{ mergedCount: number }>;
@@ -229,6 +259,12 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     () => activeRecords(snapshot.recurring_templates ?? []),
     [snapshot.recurring_templates]
   );
+  const goals = useMemo(() => activeRecords(snapshot.savings_goals ?? []), [snapshot.savings_goals]);
+  const contributions = useMemo(
+    () => activeRecords(snapshot.goal_contributions ?? []), [snapshot.goal_contributions]);
+  const wealthItems = useMemo(() => activeRecords(snapshot.wealth_items ?? []), [snapshot.wealth_items]);
+  const netWorthSnapshots = useMemo(
+    () => activeRecords(snapshot.net_worth_snapshots ?? []), [snapshot.net_worth_snapshots]);
 
   // #19: keep local reminder schedules in sync with renewals + the
   // device toggle. Add/edit/mark-paid/delete all refresh the snapshot,
@@ -250,8 +286,10 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       renewals.some((r) => r.is_sample === 1) ||
       attachments.some((a) => a.is_sample === 1) ||
       budgets.some((b) => b.is_sample === 1) ||
-      templates.some((x) => x.is_sample === 1),
-    [accounts, transactions, renewals, attachments, budgets, templates]
+      templates.some((x) => x.is_sample === 1) ||
+      goals.some((x) => x.is_sample === 1) ||
+      wealthItems.some((x) => x.is_sample === 1),
+    [accounts, transactions, renewals, attachments, budgets, templates, goals, wealthItems]
   );
 
   const getMemberLabel = useCallback(
@@ -288,6 +326,10 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       attachments,
       budgets,
       templates,
+      goals,
+      contributions,
+      wealthItems,
+      netWorthSnapshots,
       prefs,
       scope,
       setScope,
@@ -439,6 +481,19 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         await repository.skipTemplate(id, activeMember?.id ?? prefs.active_member_id, todayIsoDate());
         await refresh();
       },
+      createGoal: async (input) => { const x = await repository.createGoal(input); await refresh(); return x; },
+      updateGoal: async (input) => { await repository.updateGoal(input); await refresh(); },
+      deleteGoal: async (id) => { await repository.softDeleteGoal(id, activeMember?.id ?? prefs.active_member_id); await refresh(); },
+      restoreGoal: async (id) => { await repository.restoreGoal(id, activeMember?.id ?? prefs.active_member_id); await refresh(); },
+      addContribution: async (input) => { const x = await repository.addContribution(input); await refresh(); return x; },
+      deleteContribution: async (id) => { await repository.softDeleteContribution(id, activeMember?.id ?? prefs.active_member_id); await refresh(); },
+      restoreContribution: async (id) => { await repository.restoreContribution(id, activeMember?.id ?? prefs.active_member_id); await refresh(); },
+      createWealthItem: async (input) => { const x = await repository.createWealthItem(input); await refresh(); return x; },
+      updateWealthItem: async (id, input) => { await repository.updateWealthItem(id, input); await refresh(); },
+      deleteWealthItem: async (id) => { await repository.softDeleteWealthItem(id, activeMember?.id ?? prefs.active_member_id); await refresh(); },
+      restoreWealthItem: async (id) => { await repository.restoreWealthItem(id, activeMember?.id ?? prefs.active_member_id); await refresh(); },
+      saveNetWorthSnapshot: async (input) => { const x = await repository.saveNetWorthSnapshot(input); await refresh(); return x; },
+      deleteSnapshot: async (id) => { await repository.softDeleteSnapshot(id, activeMember?.id ?? prefs.active_member_id); await refresh(); },
       loadSampleData: async () => {
         await repository.loadSampleData();
         await refresh();
@@ -467,6 +522,10 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       attachments,
       budgets,
       templates,
+      goals,
+      contributions,
+      wealthItems,
+      netWorthSnapshots,
       prefs,
       scope,
       getMemberLabel,

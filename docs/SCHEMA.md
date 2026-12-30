@@ -1,7 +1,7 @@
 # Database Schema — Khazanix
 
 This document is the source of truth for parity between:
-- **Local SQLite:** [`src/db/schema.ts`](../src/db/schema.ts) (`expo-sqlite`, version `5` — #20 tags/splits/recurring templates; v4 #18 category budgets; v3 was #19 reminder opt-out + vault expiry, v2 M1 N-member local model, v1 the fixed `me`/`spouse` schema)
+- **Local SQLite:** [`src/db/schema.ts`](../src/db/schema.ts) (`expo-sqlite`, version `6` — #22 goals/wealth/snapshots; v5 #20 tags/splits/recurring templates; v4 #18 category budgets; v3 was #19 reminder opt-out + vault expiry, v2 M1 N-member local model, v1 the fixed `me`/`spouse` schema)
 - **Cloud PostgreSQL + RLS Draft:** [`supabase/migrations/001_init.sql`](../supabase/migrations/001_init.sql)
 
 ## Shared Sync Metadata Columns (Required on Every Table)
@@ -41,8 +41,8 @@ Migration v2 rebuilds all 7 tables dropping the v1 `('me', 'spouse')` CHECKs,
 rewrites `created_by` `me` → owner member id / `spouse` → second member id,
 and maps role `partner` → `member` (D-4: the former fixed spouse is a normal
 member). Web `localStorage` snapshots and v1 JSON backups migrate the same
-way (`src/utils/members.ts`); backup `schema_version` is now `5` (#20), v1–v4 imports
-still accepted (older backups import with no budgets/templates and no tags/splits).
+way (`src/utils/members.ts`); backup `schema_version` is now `6` (#22), v1–v5 imports
+still accepted (older backups import with no budgets/templates/goals/wealth and no tags/splits).
 
 ### 3. `accounts`
 Financial accounts used for transactions and renewals.
@@ -147,6 +147,33 @@ month-end clamp); skip advances without creating.
 - `frequency` (`CHECK IN ('weekly', 'monthly')`), `next_due_date`, `last_confirmed_at`
 - `is_sample` — sample SIP template ships with opt-in sample data
 
+### 10. `savings_goals` + `goal_contributions`
+Savings goals (#22, schema v6). Household goal (`member_id` NULL) counts
+shared contributions in Combined scope; personal goal only in that
+member's scope (private). Scope never changes after creation, because
+contributions carry the goal's visibility.
+- Goal: `name`, `icon`, `target_amount` (> 0), `target_date` (nullable),
+  `member_id` (nullable), `status` (`active`/`completed`/`archived`),
+  `started_at` (pace), `completed_at`, `notes`, `is_sample`
+- Contribution: `goal_id` FK, `amount` (!= 0), `occurred_at`, `note`,
+  `transaction_id` (nullable reference only — a linked entry is never
+  auto-counted, so spend cannot double as a contribution), `is_sample`
+- Monthly-needed = remaining / calendar months from this month to the
+  target month inclusive; past date = whole remainder due now.
+
+### 11. `wealth_items` + `net_worth_snapshots`
+Manual net worth (#22, schema v6). Account balances are computed from
+the ledger in scope; everything else is a user-typed manual value with
+an as-of date — no live prices, no broker/bank login.
+- Wealth item: `name`, `kind` (`asset`/`liability`), `category`
+  (fd/ppf_epf/mutual_funds/stocks/gold/property/other_asset or
+  home_loan/car_loan/personal_loan/card_due/other_liability),
+  `member_id` (nullable, same scope model), `value` (>= 0),
+  `as_of_date`, `notes`, `is_sample`
+- Snapshot: `member_id` (nullable), `snapshot_date`, `assets_total`,
+  `liabilities_total`, `net_worth`, `breakdown` (JSON
+  account/card/manual split), `is_sample`. History/delta is per scope.
+
 ## Indexes
 - `(household_id, updated_at)` on all syncable domain tables for delta queries.
 - `(household_id, occurred_at DESC)` and `(trip_tag)` on `transactions`.
@@ -155,6 +182,9 @@ month-end clamp); skip advances without creating.
 - `(household_id, status)` on `household_members`.
 - `(category_id, member_id)` on `category_budgets`.
 - `(household_id, next_due_date)` on `recurring_templates`.
+- `(household_id, updated_at)` on `savings_goals`/`wealth_items`.
+- `(goal_id, occurred_at DESC)` on `goal_contributions`.
+- `(member_id, snapshot_date)` on `net_worth_snapshots`.
 
 ## Note on Local Device Preferences
 Device-only flags (`last_used_account_id`, `active_member_id`, `biometric_lock_enabled`, `has_initialized_seed`, `has_completed_onboarding`, `theme_preference`) are stored in `expo-sqlite/kv-store` (not a synced domain table). `active_member_id` is who is holding this device, not an identity; legacy `active_member_key` (`me`/`spouse`) migrates on read.

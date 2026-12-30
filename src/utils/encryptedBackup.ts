@@ -248,6 +248,8 @@ export function backupRecordCounts(payload: BackupPayload): { total: number; sum
     ['vault items', active(t.attachments)],
     ['budgets', active(t.category_budgets ?? [])],
     ['recurring templates', active(t.recurring_templates ?? [])],
+    ['goals', active(t.savings_goals ?? [])],
+    ['net-worth entries', active(t.wealth_items ?? [])],
   ];
   const total = parts.reduce((sum, [, n]) => sum + n, 0);
   return {

@@ -6,6 +6,14 @@ import type {
   BackupPayload,
   CategoryBudget,
   DatabaseSnapshot,
+  GoalContribution,
+  GoalStatus,
+  NetWorthBreakdown,
+  NetWorthSnapshot,
+  SavingsGoal,
+  WealthCategory,
+  WealthItem,
+  WealthKind,
   DevicePreferences,
   LinkedEntityType,
   HouseholdMember,
@@ -149,6 +157,24 @@ export interface TemplateInput {
   title: string; notes?: string | null; tags?: string[]; frequency: TemplateFrequency;
   next_due_date: string; created_by: MemberId; visibility?: Visibility;
 }
+export interface GoalInput {
+  name: string; icon?: string; target_amount: number; target_date?: string | null;
+  member_id: MemberId | null; notes?: string | null; created_by: MemberId;
+}
+export interface UpdateGoalInput extends GoalInput { id: string; status?: GoalStatus; }
+export interface ContributionInput {
+  goal_id: string; amount: number; occurred_at: string;
+  note?: string | null; transaction_id?: string | null; created_by: MemberId;
+}
+export interface WealthInput {
+  name: string; kind: WealthKind; category: WealthCategory; member_id: MemberId | null;
+  value: number; as_of_date: string; notes?: string | null; created_by: MemberId;
+}
+export interface SnapshotInput {
+  member_id: MemberId | null; snapshot_date: string;
+  assets_total: number; liabilities_total: number; breakdown: NetWorthBreakdown;
+  created_by: MemberId;
+}
 export interface MarkRenewalPaidOptions {
   renewalId: string;
   paidDate: string;
@@ -223,6 +249,20 @@ export interface KhazanixRepository {
   /** Confirm a due draft: creates the entry and advances next_due_date. Never silent. */
   confirmTemplate(id: string, actorId: MemberId, todayIso: string): Promise<Transaction>;
   skipTemplate(id: string, actorId: MemberId, todayIso: string): Promise<void>;
+
+  createGoal(input: GoalInput): Promise<SavingsGoal>;
+  updateGoal(input: UpdateGoalInput): Promise<SavingsGoal>;
+  softDeleteGoal(id: string, actorId: MemberId): Promise<void>;
+  restoreGoal(id: string, actorId: MemberId): Promise<void>;
+  addContribution(input: ContributionInput): Promise<GoalContribution>;
+  softDeleteContribution(id: string, actorId: MemberId): Promise<void>;
+  restoreContribution(id: string, actorId: MemberId): Promise<void>;
+  createWealthItem(input: WealthInput): Promise<WealthItem>;
+  updateWealthItem(id: string, input: WealthInput): Promise<WealthItem>;
+  softDeleteWealthItem(id: string, actorId: MemberId): Promise<void>;
+  restoreWealthItem(id: string, actorId: MemberId): Promise<void>;
+  saveNetWorthSnapshot(input: SnapshotInput): Promise<NetWorthSnapshot>;
+  softDeleteSnapshot(id: string, actorId: MemberId): Promise<void>;
 
   loadSampleData(): Promise<void>;
   clearSampleData(): Promise<void>;

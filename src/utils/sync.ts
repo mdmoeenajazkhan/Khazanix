@@ -14,8 +14,8 @@ import {
 import { getCategoryDisplayName } from './finance';
 import { migrateLegacySnapshot } from './members';
 
-/** v5 = #20 tags/splits + recurring_templates. v1–v4 backups still import (missing defaults). */
-export const BACKUP_SCHEMA_VERSION = 5;
+/** v6 = #22 goals/contributions/wealth/snapshots. v1–v5 backups still import (missing defaults). */
+export const BACKUP_SCHEMA_VERSION = 6;
 
 export function nowIsoUtc(): string {
   return new Date().toISOString();
@@ -195,7 +195,10 @@ const REQUIRED_TABLE_KEYS: (keyof DatabaseSnapshot)[] = [
   'attachments',
 ];
 // Added in backup v4 (#18); older backups omit it and import with none.
-const OPTIONAL_TABLE_KEYS: (keyof DatabaseSnapshot)[] = ['category_budgets', 'recurring_templates'];
+const OPTIONAL_TABLE_KEYS: (keyof DatabaseSnapshot)[] = [
+  'category_budgets', 'recurring_templates',
+  'savings_goals', 'goal_contributions', 'wealth_items', 'net_worth_snapshots',
+];
 
 function isRecordWithSyncMeta(item: unknown): item is SyncMetadata {
   if (!item || typeof item !== 'object') return false;
@@ -214,7 +217,7 @@ function isRecordWithSyncMeta(item: unknown): item is SyncMetadata {
 /**
  * Strictly validates a parsed JSON backup before importing. Accepts
  * schema v1 (legacy me/spouse, migrated on the way in), v2 (M1), v3 (#19)
- * v4 (#18 budgets) and v5 (#20; older backups import with defaults).
+ * v4 (#18 budgets), v5 (#20) and v6 (#22; older backups import with defaults).
  */
 export function validateBackupPayload(input: unknown): BackupPayload {
   if (!input || typeof input !== 'object') {

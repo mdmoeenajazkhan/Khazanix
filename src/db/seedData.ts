@@ -11,8 +11,11 @@ import {
   type Household,
   type HouseholdMember,
   type RecurringRenewal,
+  type GoalContribution,
   type RecurringTemplate,
+  type SavingsGoal,
   type Transaction,
+  type WealthItem,
 } from '../types/domain';
 import { addDaysIsoDate } from '../utils/finance';
 import { createSyncMetadata, nowIsoUtc } from '../utils/sync';
@@ -292,6 +295,10 @@ export function buildSampleData(
   attachments: Attachment[];
   category_budgets: CategoryBudget[];
   recurring_templates: RecurringTemplate[];
+  savings_goals: SavingsGoal[];
+  goal_contributions: GoalContribution[];
+  wealth_items: WealthItem[];
+  net_worth_snapshots: never[];
 } {
   const ts = nowIsoUtc();
 
@@ -619,7 +626,33 @@ export function buildSampleData(
     title: 'Monthly SIP', notes: null, tags: ['investing'], frequency: 'monthly',
     next_due_date: addDaysIsoDate(referenceDate, 3), last_confirmed_at: null, is_sample: 1,
   }];
-  return { accounts: buildSampleAccounts(ts, secondMemberId), transactions, recurring_renewals, attachments, category_budgets, recurring_templates };
+  // Sample goal + manual wealth (#22): household scope, manual values
+  // with as-of dates so staleness labelling demos honestly.
+  const goalId = '80000000-0000-4000-8000-000000000001';
+  const savings_goals: SavingsGoal[] = [{
+    ...createSyncMetadata({ id: goalId, updated_at: ts, created_by: BASE_IDS.memberOwner }),
+    name: 'Emergency fund', icon: 'shield-checkmark-outline', target_amount: 300000,
+    target_date: addDaysIsoDate(referenceDate, 180), member_id: null, status: 'active',
+    started_at: addDaysIsoDate(referenceDate, -90), completed_at: null, notes: null, is_sample: 1,
+  }];
+  const goal_contributions: GoalContribution[] = [{
+    ...createSyncMetadata({ id: '80000000-0000-4000-8000-000000000002', updated_at: ts, created_by: BASE_IDS.memberOwner }),
+    goal_id: goalId, amount: 120000, occurred_at: addDaysIsoDate(referenceDate, -30),
+    note: 'Sample contribution', transaction_id: null, is_sample: 1,
+  }];
+  const wealth_items: WealthItem[] = [
+    {
+      ...createSyncMetadata({ id: '80000000-0000-4000-8000-000000000003', updated_at: ts, created_by: BASE_IDS.memberOwner }),
+      name: 'Bank fixed deposit', kind: 'asset', category: 'fd', member_id: null,
+      value: 200000, as_of_date: addDaysIsoDate(referenceDate, -20), notes: null, is_sample: 1,
+    },
+    {
+      ...createSyncMetadata({ id: '80000000-0000-4000-8000-000000000004', updated_at: ts, created_by: secondMemberId }),
+      name: 'PPF account', kind: 'asset', category: 'ppf_epf', member_id: null,
+      value: 150000, as_of_date: addDaysIsoDate(referenceDate, -100), notes: null, is_sample: 1,
+    },
+  ];
+  return { accounts: buildSampleAccounts(ts, secondMemberId), transactions, recurring_renewals, attachments, category_budgets, recurring_templates, savings_goals, goal_contributions, wealth_items, net_worth_snapshots: [] };
 }
 
 /**

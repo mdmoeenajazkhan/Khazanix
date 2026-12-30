@@ -461,6 +461,91 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_templates_household_due ON recurring_templates (household_id, next_due_date);
     `,
   },
+  {
+    version: 6,
+    name: '006_goals_networth',
+    // #22: savings goals + manual contributions, manual wealth items,
+    // dated net-worth snapshots. member_id NULL = household (Combined),
+    // set = personal (that member's scope, private) like budgets.
+    sql: `
+      CREATE TABLE IF NOT EXISTS savings_goals (
+        id TEXT PRIMARY KEY NOT NULL,
+        household_id TEXT NOT NULL,
+        created_by TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
+        updated_at TEXT NOT NULL,
+        is_deleted INTEGER NOT NULL DEFAULT 0 CHECK (is_deleted IN (0, 1)),
+        visibility TEXT NOT NULL DEFAULT 'shared' CHECK (visibility IN ('shared', 'private')),
+        name TEXT NOT NULL,
+        icon TEXT NOT NULL DEFAULT 'flag-outline',
+        target_amount REAL NOT NULL CHECK (target_amount > 0),
+        target_date TEXT,
+        member_id TEXT,
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'completed', 'archived')),
+        started_at TEXT NOT NULL,
+        completed_at TEXT,
+        notes TEXT,
+        is_sample INTEGER NOT NULL DEFAULT 0 CHECK (is_sample IN (0, 1)),
+        FOREIGN KEY (household_id) REFERENCES households(id) ON DELETE CASCADE,
+        FOREIGN KEY (member_id) REFERENCES household_members(id) ON DELETE SET NULL
+      );
+      CREATE TABLE IF NOT EXISTS goal_contributions (
+        id TEXT PRIMARY KEY NOT NULL,
+        household_id TEXT NOT NULL,
+        created_by TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
+        updated_at TEXT NOT NULL,
+        is_deleted INTEGER NOT NULL DEFAULT 0 CHECK (is_deleted IN (0, 1)),
+        visibility TEXT NOT NULL DEFAULT 'shared' CHECK (visibility IN ('shared', 'private')),
+        goal_id TEXT NOT NULL,
+        amount REAL NOT NULL CHECK (amount != 0),
+        occurred_at TEXT NOT NULL,
+        note TEXT,
+        transaction_id TEXT,
+        is_sample INTEGER NOT NULL DEFAULT 0 CHECK (is_sample IN (0, 1)),
+        FOREIGN KEY (household_id) REFERENCES households(id) ON DELETE CASCADE,
+        FOREIGN KEY (goal_id) REFERENCES savings_goals(id) ON DELETE CASCADE,
+        FOREIGN KEY (transaction_id) REFERENCES transactions(id) ON DELETE SET NULL
+      );
+      CREATE TABLE IF NOT EXISTS wealth_items (
+        id TEXT PRIMARY KEY NOT NULL,
+        household_id TEXT NOT NULL,
+        created_by TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
+        updated_at TEXT NOT NULL,
+        is_deleted INTEGER NOT NULL DEFAULT 0 CHECK (is_deleted IN (0, 1)),
+        visibility TEXT NOT NULL DEFAULT 'shared' CHECK (visibility IN ('shared', 'private')),
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('asset', 'liability')),
+        category TEXT NOT NULL,
+        member_id TEXT,
+        value REAL NOT NULL CHECK (value >= 0),
+        as_of_date TEXT NOT NULL,
+        notes TEXT,
+        is_sample INTEGER NOT NULL DEFAULT 0 CHECK (is_sample IN (0, 1)),
+        FOREIGN KEY (household_id) REFERENCES households(id) ON DELETE CASCADE,
+        FOREIGN KEY (member_id) REFERENCES household_members(id) ON DELETE SET NULL
+      );
+      CREATE TABLE IF NOT EXISTS net_worth_snapshots (
+        id TEXT PRIMARY KEY NOT NULL,
+        household_id TEXT NOT NULL,
+        created_by TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
+        updated_at TEXT NOT NULL,
+        is_deleted INTEGER NOT NULL DEFAULT 0 CHECK (is_deleted IN (0, 1)),
+        visibility TEXT NOT NULL DEFAULT 'shared' CHECK (visibility IN ('shared', 'private')),
+        member_id TEXT,
+        snapshot_date TEXT NOT NULL,
+        assets_total REAL NOT NULL,
+        liabilities_total REAL NOT NULL,
+        net_worth REAL NOT NULL,
+        breakdown TEXT,
+        is_sample INTEGER NOT NULL DEFAULT 0 CHECK (is_sample IN (0, 1)),
+        FOREIGN KEY (household_id) REFERENCES households(id) ON DELETE CASCADE,
+        FOREIGN KEY (member_id) REFERENCES household_members(id) ON DELETE SET NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_goals_household_updated ON savings_goals (household_id, updated_at);
+      CREATE INDEX IF NOT EXISTS idx_contributions_goal ON goal_contributions (goal_id, occurred_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_wealth_household_updated ON wealth_items (household_id, updated_at);
+      CREATE INDEX IF NOT EXISTS idx_snapshots_scope_date ON net_worth_snapshots (member_id, snapshot_date);
+    `,
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

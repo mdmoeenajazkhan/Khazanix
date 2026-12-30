@@ -18,6 +18,11 @@ export type CategoryKind = 'income' | 'expense';
 export type TransactionType = 'income' | 'expense';
 export type RenewalFrequency = 'monthly' | 'quarterly' | 'half_yearly' | 'annual';
 export type TemplateFrequency = 'weekly' | 'monthly';
+export type GoalStatus = 'active' | 'completed' | 'archived';
+export type WealthKind = 'asset' | 'liability';
+export type WealthCategory =
+  | 'fd' | 'ppf_epf' | 'mutual_funds' | 'stocks' | 'gold' | 'property' | 'other_asset'
+  | 'home_loan' | 'car_loan' | 'personal_loan' | 'card_due' | 'other_liability';
 export type AttachmentType = 'receipt' | 'policy' | 'invoice' | 'note';
 export type LinkedEntityType = 'transaction' | 'renewal';
 
@@ -126,6 +131,64 @@ export interface RecurringTemplate extends SyncMetadata {
   title: string; notes: string | null; tags: string[]; frequency: TemplateFrequency;
   next_due_date: string; last_confirmed_at: string | null; is_sample: 0 | 1;
 }
+/**
+ * Savings goal (#22). `member_id = null` is a household goal (Combined
+ * scope, shared contributions); set = personal (only that member's
+ * scope, private). Mirrors the #18 budget scope model.
+ */
+export interface SavingsGoal extends SyncMetadata {
+  name: string;
+  icon: string;
+  target_amount: number;
+  target_date: string | null; // YYYY-MM-DD
+  member_id: MemberId | null;
+  status: GoalStatus;
+  started_at: string; // YYYY-MM-DD, for pace
+  completed_at: string | null;
+  notes: string | null;
+  is_sample: 0 | 1;
+}
+
+/** Manual goal contribution (#22). A linked entry is a reference only. */
+export interface GoalContribution extends SyncMetadata {
+  goal_id: string;
+  amount: number;
+  occurred_at: string; // YYYY-MM-DD
+  note: string | null;
+  transaction_id: string | null;
+  is_sample: 0 | 1;
+}
+
+/** Manual net-worth entry (#22): user-typed value, never a live price. */
+export interface WealthItem extends SyncMetadata {
+  name: string;
+  kind: WealthKind;
+  category: WealthCategory;
+  member_id: MemberId | null;
+  value: number;
+  as_of_date: string; // YYYY-MM-DD the value was last checked
+  notes: string | null;
+  is_sample: 0 | 1;
+}
+
+export interface NetWorthBreakdown {
+  account_assets: number;
+  card_liabilities: number;
+  manual_assets: number;
+  manual_liabilities: number;
+}
+
+/** Dated net-worth snapshot (#22) for history/delta in one scope. */
+export interface NetWorthSnapshot extends SyncMetadata {
+  member_id: MemberId | null;
+  snapshot_date: string; // YYYY-MM-DD
+  assets_total: number;
+  liabilities_total: number;
+  net_worth: number;
+  breakdown: NetWorthBreakdown;
+  is_sample: 0 | 1;
+}
+
 export interface Attachment extends SyncMetadata {
   title: string;
   attachment_type: AttachmentType;
@@ -170,6 +233,10 @@ export interface DatabaseSnapshot {
   attachments: Attachment[];
   category_budgets: CategoryBudget[];
   recurring_templates: RecurringTemplate[];
+  savings_goals: SavingsGoal[];
+  goal_contributions: GoalContribution[];
+  wealth_items: WealthItem[];
+  net_worth_snapshots: NetWorthSnapshot[];
 }
 
 export interface BackupPayload {
