@@ -11,6 +11,8 @@ export interface CategoryRule {
   /** Lowercase substring matched against a description/title. */
   match: string;
   category_id: string;
+  /** Workspace the rule was learned in (#35); absent = legacy/default. */
+  workspace_id?: string;
 }
 
 export interface ParsedBankMessage {
@@ -324,11 +326,17 @@ export function applyCategoryRule(
 export function learnCategoryRule(
   rules: CategoryRule[],
   description: string,
-  categoryId: string
+  categoryId: string,
+  workspaceId?: string
 ): CategoryRule[] {
   const match = normalizeDescription(description).slice(0, 60);
   if (match.length < 3 || !categoryId) return rules;
-  return [{ match, category_id: categoryId }, ...rules.filter((r) => r.match !== match)].slice(0, 100);
+  // Keyed by (match, workspace): learning in Company never overwrites
+  // the rule Home uses for the same description (#35).
+  return [
+    { match, category_id: categoryId, workspace_id: workspaceId },
+    ...rules.filter((r) => !(r.match === match && r.workspace_id === workspaceId)),
+  ].slice(0, 100);
 }
 
 function matchCategoryByName(

@@ -272,14 +272,24 @@ export function budgetWriteError(
   if (!Number.isFinite(input.monthly_amount) || input.monthly_amount <= 0) {
     return 'Enter a monthly amount above zero.';
   }
+  const actor = members.find((m) => m.id === input.actorId);
   const category = categories.find((c) => c.id === input.category_id && c.is_deleted === 0);
   if (!category) return 'Choose a category.';
+  // #35: budgets never reference another workspace's category/member, and
+  // the duplicate check only sees this workspace's budgets.
+  if (actor && category.household_id !== actor.household_id) {
+    return 'That category is not in this workspace.';
+  }
+  budgets = actor ? budgets.filter((b) => b.household_id === actor.household_id) : budgets;
   if (category.kind !== 'expense') return 'Budgets are for spending categories.';
   if (input.member_id !== null) {
     const member = members.find(
       (m) => m.id === input.member_id && m.is_deleted === 0 && m.status === 'active'
     );
     if (!member) return 'That member is no longer in the household.';
+    if (actor && member.household_id !== actor.household_id) {
+      return 'That member is not in this workspace.';
+    }
   }
   const duplicate = budgets.some(
     (b) =>

@@ -4,6 +4,10 @@ import { Linking, Platform, StyleSheet, Switch, Text, View } from 'react-native'
 import { AccountFormSheet } from '../components/AccountFormSheet';
 import { ImportSheet } from '../components/ImportSheet';
 import { MemberFormSheet } from '../components/MemberFormSheet';
+import {
+  CreateWorkspaceSheet,
+  RenameWorkspaceSheet,
+} from '../components/WorkspaceSheets';
 import { Button, IconButton } from '../components/Button';
 import { Chip, SegmentedControl } from '../components/Chip';
 import { TextField } from '../components/Fields';
@@ -38,8 +42,9 @@ import {
   type ReminderPermission,
 } from '../services/reminderService';
 import { getSupabaseSyncReadiness } from '../services/supabaseConfig';
-import { CURRENCY_OPTIONS, type HouseholdMember, type ThemePreference } from '../types/domain';
+import { CURRENCY_OPTIONS, type Household, type HouseholdMember, type ThemePreference } from '../types/domain';
 import { memberProfileSummary, roleLabel } from '../utils/members';
+import { workspaceTypeLabel } from '../utils/workspaces';
 import { confirmAction, showMessage } from '../utils/alerts';
 
 export function SettingsScreen({ onBack }: { onBack?: () => void }) {
@@ -52,6 +57,14 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
     accounts,
     currencySymbol,
     snapshot,
+    fullSnapshot,
+    workspaces,
+    activeWorkspace,
+    canManageWorkspaceActive,
+    isArchivedWorkspace: workspaceArchived,
+    switchWorkspace,
+    archiveWorkspace,
+    restoreWorkspace,
     prefs,
     hasSampleData,
     currencyCode,
@@ -82,6 +95,9 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
   const [pendingImport, setPendingImport] = useState<PickedBackup | null>(null);
   const [importPassword, setImportPassword] = useState('');
   const [reminderPermission, setReminderPermission] = useState<ReminderPermission>('undetermined');
+  const [createWorkspaceOpen, setCreateWorkspaceOpen] = useState(false);
+  const [renameTarget, setRenameTarget] = useState<Household | null>(null);
+  const [backupScope, setBackupScope] = useState<'all' | 'workspace'>('all');
   const supabaseStatus = getSupabaseSyncReadiness();
 
   const householdName = householdNameDraft ?? household?.name ?? 'Our Family Finance';
@@ -173,7 +189,7 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
   const doExportJson = async () => {
     try {
       setBusy(true);
-      const res = await exportJsonBackup(snapshot);
+      const res = await exportJsonBackup(fullSnapshot, '0.2.0', backupScope, household?.id);
       await markBackupExported();
       showToast({
         message: res.shared
@@ -208,7 +224,7 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
     }
     try {
       setBusy(true);
-      const res = await exportEncryptedBackup(snapshot, exportPassword);
+      const res = await exportEncryptedBackup(fullSnapshot, exportPassword, '0.2.0', backupScope, household?.id);
       await markBackupExported();
       setExportPassword('');
       setExportPasswordConfirm('');
@@ -293,10 +309,28 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
     }
   };
 
+  const handleArchiveWorkspace = (workspace: Household) => {
+    confirmAction(
+      `Archive ${workspace.name}?`,
+      'It becomes read-only and its reminders stop. Nothing is deleted — you can restore it here any time.',
+      'Archive workspace',
+      () => {
+        void archiveWorkspace(workspace.id)
+          .then(() => showToast({ message: `${workspace.name} archived (read-only).` }))
+          .catch((err: unknown) =>
+            showMessage(
+              'Archive failed',
+              err instanceof Error ? err.message : 'Unable to archive workspace.'
+            )
+          );
+      }
+    );
+  };
+
   const handleClearSample = () => {
     confirmAction(
       'Clear sample data?',
-      'Removes demo transactions, renewals, sample vault records and the sample accounts. Your own accounts, entries, household profile and categories stay.',
+      `Removes demo transactions, renewals, sample vault records and the sample accounts from ${household?.name ?? 'this workspace'} only. Your own accounts, entries and categories stay, and other workspaces are untouched.`, 
       'Clear Sample Data',
       () => {
         void clearSampleData().then(() => {
@@ -318,7 +352,111 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
         }
       />
 
-      <SectionHeader title="Household" />
+      <SectionHeader
+        title="Workspaces"
+        subtitle="Separate ledgers — Home, Parents, Flat, Company"
+      />
+      <Card style={styles.card}>
+        {workspaces.map((workspace) => {
+          const isActive = workspace.id === activeWorkspace?.id;
+          const archived = workspace.status === 'archived';
+          return (
+            <View key={workspace.id} style={styles.memberBlock}>
+              <ListRow
+                title={workspace.name}
+                subtitle={`${workspaceTypeLabel(workspace.workspace_type)}${archived ? ' · archived (read-only)' : ''}${isActive ? ' · showing now' : ''}`}
+                trailing={
+                  isActive ? (
+                    <Badge
+                      label="Current"
+                      color={colors.primary}
+                      backgroundColor={colors.primarySoft}
+                    />
+                  ) : undefined
+                }
+              />
+              <View style={styles.memberActions}>
+                {!isActive ? (
+                  <Button
+                    label="Switch"
+                    variant="ghost"
+                    accessibilityLabel={`Switch to ${workspace.name}`}
+                    onPress={() => {
+                      void switchWorkspace(workspace.id)
+                        .then(() =>
+                          showToast({ message: `Now showing ${workspace.name}.` })
+                        )
+                        .catch((err: unknown) =>
+                          showMessage(
+                            'Switch failed',
+                            err instanceof Error ? err.message : 'Unable to switch.'
+                          )
+                        );
+                    }}
+                  />
+                ) : null}
+                {!archived ? (
+                  <Button
+                    label="Rename"
+                    variant="ghost"
+                    accessibilityLabel={`Rename ${workspace.name}`}
+                    onPress={() => setRenameTarget(workspace)}
+                  />
+                ) : null}
+                {archived ? (
+                  <Button
+                    label="Restore"
+                    variant="ghost"
+                    accessibilityLabel={`Restore ${workspace.name}`}
+                    onPress={() => {
+                      void restoreWorkspace(workspace.id)
+                        .then(() =>
+                          showToast({ message: `${workspace.name} restored.` })
+                        )
+                        .catch((err: unknown) =>
+                          showMessage(
+                            'Restore failed',
+                            err instanceof Error ? err.message : 'Unable to restore.'
+                          )
+                        );
+                    }}
+                  />
+                ) : (
+                  <Button
+                    label="Archive"
+                    variant="ghost"
+                    accessibilityLabel={`Archive ${workspace.name}`}
+                    onPress={() => handleArchiveWorkspace(workspace)}
+                  />
+                )}
+              </View>
+            </View>
+          );
+        })}
+        {canManageWorkspaceActive && !workspaceArchived ? (
+          <Button
+            label="Add workspace"
+            icon="add"
+            variant="secondary"
+            accessibilityLabel="Add a workspace"
+            onPress={() => setCreateWorkspaceOpen(true)}
+          />
+        ) : (
+          <Text style={styles.actionDesc}>
+            Only the owner or an admin of the current workspace can add a workspace.
+          </Text>
+        )}
+        <Text style={styles.actionDesc}>
+          Each workspace has its own members, accounts, entries, budgets and vault.
+          Nothing mixes between them. The same person can be owner in one and viewer
+          in another. Archiving makes a workspace read-only; it never deletes history.
+        </Text>
+      </Card>
+
+      <SectionHeader
+        title={household?.workspace_type === 'company' ? 'Company' : household?.workspace_type === 'group' ? 'Group' : 'Household'}
+        subtitle={household ? `Settings for ${household.name}` : undefined}
+      />
       <Card style={styles.card}>
         <View style={styles.memberRow}>
           {members.slice(0, 4).map((member) => (
@@ -326,7 +464,7 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
           ))}
           <Text style={styles.actionDesc}>{householdName}</Text>
         </View>
-        <TextField label="Household name" value={householdName} onChangeText={setHouseholdNameDraft} />
+        <TextField label="Workspace name" value={householdName} onChangeText={setHouseholdNameDraft} />
         <Text style={styles.groupLabel}>Display currency</Text>
         <View style={styles.chipsWrap}>
           {CURRENCY_OPTIONS.map((opt) => (
@@ -342,7 +480,7 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
             />
           ))}
         </View>
-        <Button label="Save Household" onPress={() => void handleSaveProfile()} />
+        <Button label="Save" disabled={!canManageWorkspaceActive || workspaceArchived} onPress={() => void handleSaveProfile()} />
         <Text style={styles.groupLabel}>Accounts</Text>
         {accounts.length === 0 ? (
           <Text style={styles.actionDesc}>No accounts yet. Add your bank, card, UPI or cash.</Text>
@@ -375,7 +513,10 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
         ) : null}
       </Card>
 
-      <SectionHeader title="Members" subtitle="People in this household on this device" />
+      <SectionHeader
+        title="Members"
+        subtitle={`People in ${household?.name ?? 'this workspace'} on this device`}
+      />
       <Card style={styles.card}>
         {members.map((member) => {
           const isActive = activeMember?.id === member.id;
@@ -559,6 +700,21 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
       <SectionHeader title="Backup & Export" subtitle="Keep private copies somewhere safe" />
       <Card style={styles.card}>
         <Text style={styles.actionDesc}>{lastBackupStatus(prefs.last_backup_at).label}</Text>
+        <Text style={styles.groupLabel}>Backup includes</Text>
+        <SegmentedControl<'all' | 'workspace'>
+          accessibilityLabel="Backup includes"
+          value={backupScope}
+          onChange={setBackupScope}
+          options={[
+            { key: 'all', label: 'All workspaces' },
+            { key: 'workspace', label: 'This workspace' },
+          ]}
+        />
+        <Text style={styles.actionDesc}>
+          {backupScope === 'all'
+            ? 'A full copy of every workspace on this device. Importing it restores all of them.'
+            : `Only ${household?.name ?? 'this workspace'}. Importing it later puts its records into whichever workspace is open then.`}
+        </Text>
         <ListRow
           title="Export encrypted backup"
           subtitle="Password-protected full copy. Only that password can open it — there is no recovery."
@@ -568,7 +724,7 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
         <View style={styles.sep} />
         <ListRow
           title="Import backup"
-          subtitle="Encrypted or older plain backup; newer records win."
+          subtitle={`Encrypted or older plain backup; newer records win. A single-workspace backup imports into ${household?.name ?? 'the open workspace'}.`}
           onPress={busy ? undefined : () => void handleImportJson()}
           trailing={<RowChevron />}
         />
@@ -582,7 +738,7 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
         <View style={styles.sep} />
         <ListRow
           title="Export transactions (CSV)"
-          subtitle="Spreadsheet-ready copy of your ledger."
+          subtitle={`Spreadsheet-ready copy of ${household?.name ?? 'this workspace'} only.`}
           onPress={busy ? undefined : () => void handleExportCsv()}
           trailing={<RowChevron />}
         />
@@ -637,7 +793,7 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
             : 'Family sync is not set up yet. Your records stay on this device.'}
         </Text>
         <Text style={styles.advancedLine}>App version: 0.2.0</Text>
-        <Text style={styles.advancedLine}>Database schema: v2 (member UUIDs, sync-ready)</Text>
+        <Text style={styles.advancedLine}>Database schema: v8 (workspaces, member UUIDs, sync-ready)</Text>
         <Text style={styles.advancedLine}>
           Storage: {Platform.OS === 'web' ? 'browser storage (web preview)' : 'on-device database'}
         </Text>
@@ -722,6 +878,16 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
         <AccountFormSheet visible onClose={() => setAccountFormOpen(false)} />
       ) : null}
       {importOpen ? <ImportSheet visible onClose={() => setImportOpen(false)} /> : null}
+      {createWorkspaceOpen ? (
+        <CreateWorkspaceSheet visible onClose={() => setCreateWorkspaceOpen(false)} />
+      ) : null}
+      {renameTarget ? (
+        <RenameWorkspaceSheet
+          visible
+          workspace={renameTarget}
+          onClose={() => setRenameTarget(null)}
+        />
+      ) : null}
       {memberForm ? (
         <MemberFormSheet
           visible

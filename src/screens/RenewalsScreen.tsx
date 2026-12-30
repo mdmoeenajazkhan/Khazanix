@@ -8,6 +8,7 @@ import { MoneyText, ProgressBar } from '../components/ListRow';
 import { RenewalFormSheet } from '../components/RenewalFormSheet';
 import { AppHeader, BottomSheet, Screen } from '../components/Screen';
 import { ScopeToggle } from '../components/ScopeToggle';
+import { WorkspaceSwitcher } from '../components/WorkspaceSwitcher';
 import { useToast } from '../components/Toast';
 import { Badge, Card, EmptyState, SectionHeader } from '../components/UiPrimitives';
 import { spacing, typography, type ThemeColors } from '../constants/theme';
@@ -145,6 +146,7 @@ export function RenewalsScreen({
           </View>
         }
       />
+      <WorkspaceSwitcher />
       <ScopeToggle />
       <Card style={styles.summaryCard}>
         <View style={styles.summaryRow}>

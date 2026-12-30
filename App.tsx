@@ -120,7 +120,7 @@ function CentrePlusTabBar({
 }
 
 function AppShell() {
-  const { loading, error, prefs, household, members, renewals, scope, refresh } = useAppData();
+  const { loading, error, prefs, household, members, renewals, scope, refresh, isArchivedWorkspace } = useAppData();
   const { colors, scheme } = useTheme();
   const styles = useThemedStyles(createStyles);
   const [hasUnlockedThisSession, setHasUnlockedThisSession] = useState(false);
@@ -313,8 +313,15 @@ function AppShell() {
       <QuickAddModal visible={quickAddOpen} onClose={() => setQuickAddOpen(false)} />
 
       <BottomSheet visible={addMenuOpen} title="Add" onClose={() => setAddMenuOpen(false)}>
+        {isArchivedWorkspace ? (
+          <Text style={styles.centerText}>
+            {household?.name} is archived and read-only. Switch workspace or restore it
+            in Settings to add records.
+          </Text>
+        ) : null}
         <Button
           label="Add entry"
+          disabled={isArchivedWorkspace}
           icon="receipt-outline"
           accessibilityLabel="Add income or expense entry"
           onPress={() => {
@@ -324,6 +331,7 @@ function AppShell() {
         />
         <Button
           label="Add renewal"
+          disabled={isArchivedWorkspace}
           icon="calendar-outline"
           variant="secondary"
           accessibilityLabel="Add a renewal or annual bill"
@@ -335,6 +343,7 @@ function AppShell() {
         />
         <Button
           label="Add to Vault"
+          disabled={isArchivedWorkspace}
           icon="folder-open-outline"
           variant="secondary"
           accessibilityLabel="Add a document to the Vault"

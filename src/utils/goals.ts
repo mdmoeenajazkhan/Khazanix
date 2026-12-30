@@ -56,6 +56,10 @@ export function scopedWriteError(
     // who uses the app keeps sole control of their personal records.
     const actor = members.find((m) => m.id === actorId);
     const target = members.find((m) => m.id === memberId && m.is_deleted === 0 && m.status === 'active');
+    // #35: a personal record can never point at another workspace's member.
+    if (target && actor && target.household_id !== actor.household_id) {
+      return `That member is not in this workspace.`;
+    }
     if (!(target && isPlaceholderMember(target) && canManageMembers(actor?.role))) {
       return `Only that member can change their personal ${noun}.`;
     }

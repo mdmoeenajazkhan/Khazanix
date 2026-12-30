@@ -61,14 +61,17 @@ async function writeAndShareTextFile(
 
 export async function exportJsonBackup(
   snapshot: DatabaseSnapshot,
-  appVersion = '0.2.0'
+  appVersion = '0.2.0',
+  scope: 'all' | 'workspace' = 'all',
+  workspaceId?: string
 ): Promise<{ fileName: string; shared: boolean }> {
-  const payload = buildBackupPayload(snapshot, appVersion);
+  const payload = buildBackupPayload(snapshot, appVersion, workspaceId, scope);
   const fileName = `khazanix-backup-${fileDateStamp()}.json`;
   const json = JSON.stringify(payload, null, 2);
   return writeAndShareTextFile(fileName, json, 'application/json', 'Export Khazanix Backup (JSON)');
 }
 
+/** CSV export is always the active workspace only (scoped snapshot). */
 export async function exportTransactionsCsv(
   snapshot: DatabaseSnapshot
 ): Promise<{ fileName: string; shared: boolean }> {
@@ -146,9 +149,11 @@ export async function pickCsvText(): Promise<{ fileName: string; text: string } 
 export async function exportEncryptedBackup(
   snapshot: DatabaseSnapshot,
   password: string,
-  appVersion = '0.2.0'
+  appVersion = '0.2.0',
+  scope: 'all' | 'workspace' = 'all',
+  workspaceId?: string
 ): Promise<{ fileName: string; shared: boolean }> {
-  const payload = buildBackupPayload(snapshot, appVersion);
+  const payload = buildBackupPayload(snapshot, appVersion, workspaceId, scope);
   const envelope = await encryptBackupPayload(payload, password, (count) =>
     Crypto.getRandomBytesAsync(count)
   );

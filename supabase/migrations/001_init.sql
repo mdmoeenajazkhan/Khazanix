@@ -1,5 +1,5 @@
 -- Khazanix Supabase Schema Draft (Phase 2/3 Cloud Sync Migration)
--- Mirrors the local-first expo-sqlite schema in src/db/schema.ts (v7, #34) and docs/SCHEMA.md.
+-- Mirrors the local-first expo-sqlite schema in src/db/schema.ts (v8, #35 workspaces; ADR-003) and docs/SCHEMA.md.
 -- Apply via Supabase CLI (`supabase db push`) when enabling cloud sync.
 -- IMPORTANT: Never bypass Row-Level Security (RLS) from client apps.
 
@@ -17,6 +17,14 @@ create table if not exists public.households (
   name text not null,
   currency_code text not null default 'INR',
   currency_symbol text not null default '₹',
+  -- #35: households IS the workspace table; household_id everywhere is
+  -- the workspace id. Type drives defaults/templates/copy, same engine.
+  workspace_type text not null default 'household'
+    check (workspace_type in ('household', 'group', 'company')),
+  icon text not null default 'home-outline',
+  -- Archived = read-only, restorable, never hard-deleted with history.
+  status text not null default 'active' check (status in ('active', 'archived')),
+  archived_at timestamptz,
   owner_user_id uuid references auth.users(id) on delete set null
 );
 
