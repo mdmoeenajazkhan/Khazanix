@@ -156,6 +156,8 @@ export interface DevicePreferences {
   category_rules: { match: string; category_id: string }[];
   /** Local renewal reminders on this device (#19); off until user enables. */
   reminders_enabled: boolean;
+  /** Last backup export on this device, ISO UTC (#21); null = never. */
+  last_backup_at: string | null;
 }
 
 export interface DatabaseSnapshot {

@@ -7,7 +7,7 @@
 | Accidental commit of secrets or real financial data | Strict `.gitignore` blocks `.env`, `.env.local`, `*.db`, `*.sqlite*`, `khazanix-backup-*.json`, `khazanix-transactions-*.csv`, `backups/`, `exports/`, and native signing keys. |
 | Exposure of spouse's `private` entries during cloud sync | Every row includes `visibility` (`'shared' \| 'private'`). Draft Supabase RLS policies in `supabase/migrations/001_init.sql` enforce private row isolation on the server. |
 | Hardcoded database or service-role credentials | Client code reads only `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY`. `service_role` keys are strictly forbidden in the mobile bundle. |
-| Malformed/tampered backup import | `validateBackupPayload()` strictly checks schema version, required tables, and all 6 sync metadata fields before any SQLite transaction starts. |
+| Malformed/tampered backup import | Encrypted archives must pass AES-GCM authentication (header + ciphertext) before decryption; then `validateBackupPayload()` strictly checks schema version, required tables, and all 6 sync metadata fields before any merge. Wrong password/tamper imports nothing. |
 | SQL injection | All SQLite queries use parameterized `?` bindings (never string concatenation of user input). |
 
 ## 2. Biometric Lock (`expo-local-authentication`)
@@ -23,5 +23,6 @@
 
 ## 4. Backups & Receipt Files
 - **Phase 1 storage:** SQLite database (`khazanix.db`) and copied vault attachments (`Paths.document/vault/`) live inside the OS app sandbox (excluded from casual access by other apps).
-- **Exports:** JSON backups and CSV files are written transiently to `Paths.cache` and handed to the OS share sheet (`expo-sharing`). Store exported backups in an encrypted cloud folder or password-protected vault (e.g., encrypted ZIP/7z or Bitwarden/iCloud Advanced Data Protection).
-- **Phase 3 target:** Native password-based encryption (AES-256-GCM) for exported backup files before leaving the device.
+- **Encrypted backup (#21):** Settings → Export encrypted backup writes a versioned envelope (`khazanix-encrypted-backup` v1): scrypt KDF (N=32768, r=8, p=1, dkLen=32, ~32 MiB — tuned for low-end Android; export/import is rare) + AES-256-GCM, random 16-byte salt and 12-byte nonce per archive from `expo-crypto`, header bound as GCM additional data. Primitives are the audited pure-JS @noble/ciphers + @noble/hashes because Hermes has no reliable WebCrypto `crypto.subtle` and `expo-crypto` has no AES; no hand-rolled crypto. Wrong password or any tampering fails authentication and imports nothing. KDF parameters are in the header (bounded on import to prevent resource-exhaustion files) for future migration.
+- **What it protects / does not:** Protects the backup file at rest wherever the user stores/shares it, assuming a strong password. It does not protect data on an unlocked phone, a weak/guessed password, or vault document files (not included in backups — metadata only). The password is never stored or logged and cannot be recovered.
+- **Plain export** remains available with an explicit warning for compatibility; older plain backups import with a warning. CSV exports are plain. Files are written transiently to `Paths.cache` and handed to the OS share sheet; no automatic Drive/iCloud backup exists (no account), only a last-backup age reminder (>30 days).

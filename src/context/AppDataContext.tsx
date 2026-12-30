@@ -63,6 +63,7 @@ const DEFAULT_PREFS: DevicePreferences = {
   theme_preference: 'system',
   category_rules: [],
   reminders_enabled: false,
+  last_backup_at: null,
 };
 
 interface AppDataContextValue {

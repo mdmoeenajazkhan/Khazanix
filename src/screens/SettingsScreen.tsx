@@ -8,17 +8,25 @@ import { Button, IconButton } from '../components/Button';
 import { Chip, SegmentedControl } from '../components/Chip';
 import { TextField } from '../components/Fields';
 import { Avatar, ListRow, RowChevron } from '../components/ListRow';
-import { AppHeader, Screen } from '../components/Screen';
+import { AppHeader, BottomSheet, Screen } from '../components/Screen';
 import { useToast } from '../components/Toast';
 import { Badge, Card, SectionHeader } from '../components/UiPrimitives';
 import { spacing, typography, type ThemeColors } from '../constants/theme';
 import { useAppData } from '../context/AppDataContext';
 import { useTheme, useThemedStyles } from '../context/ThemeContext';
 import {
+  decryptPickedBackup,
+  exportEncryptedBackup,
   exportJsonBackup,
   exportTransactionsCsv,
-  pickAndParseJsonBackup,
+  pickBackupFile,
+  type PickedBackup,
 } from '../services/backupService';
+import {
+  backupRecordCounts,
+  lastBackupStatus,
+  passwordHint,
+} from '../utils/encryptedBackup';
 import {
   getBiometricStatus,
   promptBiometricAuth,
@@ -68,6 +76,11 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
   const [busy, setBusy] = useState(false);
   const [accountFormOpen, setAccountFormOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [exportPasswordOpen, setExportPasswordOpen] = useState(false);
+  const [exportPassword, setExportPassword] = useState('');
+  const [exportPasswordConfirm, setExportPasswordConfirm] = useState('');
+  const [pendingImport, setPendingImport] = useState<PickedBackup | null>(null);
+  const [importPassword, setImportPassword] = useState('');
   const [reminderPermission, setReminderPermission] = useState<ReminderPermission>('undetermined');
   const supabaseStatus = getSupabaseSyncReadiness();
 
@@ -153,10 +166,15 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
     }
   };
 
+  const markBackupExported = async () => {
+    await updatePreferences({ last_backup_at: new Date().toISOString() });
+  };
+
   const doExportJson = async () => {
     try {
       setBusy(true);
       const res = await exportJsonBackup(snapshot);
+      await markBackupExported();
       showToast({
         message: res.shared
           ? `Backup ${res.fileName} ready to save or share.`
@@ -172,11 +190,39 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
   const handleExportJson = () => {
     confirmAction(
       'This backup file is not encrypted',
-      'Anyone with the file can read your household finance records. Store it somewhere private.',
+      'Anyone with the file can read your household finance records. The encrypted backup above is safer. Store this one somewhere private.',
       'Export anyway',
       () => void doExportJson(),
       false
     );
+  };
+
+  const handleExportEncrypted = async () => {
+    if (!exportPassword) {
+      showMessage('Choose a password', 'This backup can only be opened with its password.');
+      return;
+    }
+    if (exportPassword !== exportPasswordConfirm) {
+      showMessage('Passwords do not match', 'Type the same password twice.');
+      return;
+    }
+    try {
+      setBusy(true);
+      const res = await exportEncryptedBackup(snapshot, exportPassword);
+      await markBackupExported();
+      setExportPassword('');
+      setExportPasswordConfirm('');
+      setExportPasswordOpen(false);
+      showToast({
+        message: res.shared
+          ? `Encrypted backup ${res.fileName} ready to save or share.`
+          : `Encrypted backup ${res.fileName} saved.`,
+      });
+    } catch (err) {
+      showMessage('Export failed', err instanceof Error ? err.message : 'Could not export backup.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleExportCsv = async () => {
@@ -195,15 +241,53 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
     }
   };
 
+  const finishImport = async (payload: Parameters<typeof importBackup>[0]) => {
+    const counts = backupRecordCounts(payload);
+    const result = await importBackup(payload);
+    showMessage(
+      'Backup imported',
+      `${result.mergedCount} newer records merged. This backup held ${counts.summary || 'no active records'}. Vault document files are not inside backups — only their details; keep the original files safe.`
+    );
+  };
+
   const handleImportJson = async () => {
     try {
       setBusy(true);
-      const payload = await pickAndParseJsonBackup();
-      if (!payload) return;
-      const result = await importBackup(payload);
-      showToast({ message: `Backup imported. ${result.mergedCount} newer records merged.` });
+      const picked = await pickBackupFile();
+      if (!picked) return;
+      if (picked.kind === 'encrypted') {
+        setImportPassword('');
+        setPendingImport(picked);
+        return;
+      }
+      confirmAction(
+        'This backup is not encrypted',
+        'Older backups were stored as plain files. Import it anyway? Newer records win.',
+        'Import backup',
+        () => {
+          void finishImport(picked.payload).catch((err: unknown) =>
+            showMessage('Import failed', err instanceof Error ? err.message : 'Invalid backup file.')
+          );
+        },
+        false
+      );
     } catch (err) {
       showMessage('Import failed', err instanceof Error ? err.message : 'Invalid backup file.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDecryptImport = async () => {
+    if (!pendingImport || pendingImport.kind !== 'encrypted') return;
+    try {
+      setBusy(true);
+      const payload = await decryptPickedBackup(pendingImport.envelope, importPassword);
+      setPendingImport(null);
+      setImportPassword('');
+      await finishImport(payload);
+    } catch (err) {
+      showMessage('Import failed', err instanceof Error ? err.message : 'Could not open this backup.');
     } finally {
       setBusy(false);
     }
@@ -471,17 +555,25 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
 
       <SectionHeader title="Backup & Export" subtitle="Keep private copies somewhere safe" />
       <Card style={styles.card}>
+        <Text style={styles.actionDesc}>{lastBackupStatus(prefs.last_backup_at).label}</Text>
         <ListRow
-          title="Export backup"
-          subtitle="Full copy of your household records. Not encrypted — store it privately."
-          onPress={busy ? undefined : handleExportJson}
+          title="Export encrypted backup"
+          subtitle="Password-protected full copy. Only that password can open it — there is no recovery."
+          onPress={busy ? undefined : () => setExportPasswordOpen(true)}
           trailing={<RowChevron />}
         />
         <View style={styles.sep} />
         <ListRow
           title="Import backup"
-          subtitle="Merge a backup file; newer records win."
+          subtitle="Encrypted or older plain backup; newer records win."
           onPress={busy ? undefined : () => void handleImportJson()}
+          trailing={<RowChevron />}
+        />
+        <View style={styles.sep} />
+        <ListRow
+          title="Export backup without encryption"
+          subtitle="Plain file anyone can read. Only if you really need it."
+          onPress={busy ? undefined : handleExportJson}
           trailing={<RowChevron />}
         />
         <View style={styles.sep} />
@@ -558,6 +650,71 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
           visibility) for future delta sync.
         </Text>
       </Card>
+      {exportPasswordOpen ? (
+        <BottomSheet
+          visible
+          title="Encrypt this backup"
+          onClose={() => setExportPasswordOpen(false)}
+          footer={
+            <Button
+              label={busy ? 'Encrypting…' : 'Export encrypted backup'}
+              disabled={busy}
+              onPress={() => void handleExportEncrypted()}
+            />
+          }
+        >
+          <Text style={styles.actionDesc}>
+            Only this password can open the backup. Khazanix cannot recover it for you — if you
+            forget it, the backup stays locked. Vault document files are not inside backups,
+            only their details.
+          </Text>
+          <TextField
+            label="Backup password"
+            value={exportPassword}
+            onChangeText={setExportPassword}
+            secureTextEntry
+            autoCapitalize="none"
+            hint={passwordHint(exportPassword)}
+          />
+          <TextField
+            label="Type it again"
+            value={exportPasswordConfirm}
+            onChangeText={setExportPasswordConfirm}
+            secureTextEntry
+            autoCapitalize="none"
+            error={
+              exportPasswordConfirm && exportPassword !== exportPasswordConfirm
+                ? 'Passwords do not match yet.'
+                : null
+            }
+          />
+        </BottomSheet>
+      ) : null}
+      {pendingImport ? (
+        <BottomSheet
+          visible
+          title="Open encrypted backup"
+          onClose={() => setPendingImport(null)}
+          footer={
+            <Button
+              label={busy ? 'Opening…' : 'Open and import'}
+              disabled={busy || !importPassword}
+              onPress={() => void handleDecryptImport()}
+            />
+          }
+        >
+          <Text style={styles.actionDesc}>
+            Type the password this backup was exported with. A wrong password changes nothing.
+          </Text>
+          <TextField
+            label="Backup password"
+            value={importPassword}
+            onChangeText={setImportPassword}
+            secureTextEntry
+            autoCapitalize="none"
+          />
+        </BottomSheet>
+      ) : null}
       {accountFormOpen ? (
         <AccountFormSheet visible onClose={() => setAccountFormOpen(false)} />
       ) : null}

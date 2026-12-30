@@ -1,6 +1,6 @@
 # What Khazanix Never Collects
 
-Plain-language privacy promise for Khazanix, the local-first household finance app. This page describes the current app (v0.2.0 + Unreleased M1 local members, capture/import and renewal reminders). If a future feature changes any line below, this page and the in-app copy must change in the same release.
+Plain-language privacy promise for Khazanix, the local-first household finance app. This page describes the current app (v0.2.0 + Unreleased members, capture/import, reminders, budgets, ledger and encrypted backup). If a future feature changes any line below, this page and the in-app copy must change in the same release.
 
 ## Never collected
 - **No account required.** Khazanix works fully offline on your device. There is no sign-up, email, or phone number to start.
@@ -13,10 +13,10 @@ Plain-language privacy promise for Khazanix, the local-first household finance a
 ## Where your data lives
 - Transactions, accounts, renewals, members, and vault metadata live in SQLite on your phone (the web demo uses that browser's `localStorage` only and is not synced with phones).
 - Private entries are hidden outside their creator's view on the shared device, including in Combined view. This is view filtering on one device, not account security: anyone who can unlock the app/device as that member can see that member's entries. Use the biometric app lock.
-- JSON backups and CSV exports include private entries. Current JSON backups are **not encrypted** — store them somewhere private. Encrypted backup is planned in issue #21 and is not live until that issue closes.
+- Backups and CSV exports include private entries. Use **Export encrypted backup**: it is protected by a password only you know (AES-256-GCM + scrypt), the password is never stored, and Khazanix cannot recover it. The plain unencrypted export is still available with a warning — anyone with that file can read it. Vault document files are not inside backups, only their details.
 
 ## What leaves the device, only when you choose
-- A backup or CSV file you export and share yourself.
+- A backup or CSV file you export and share yourself. There is no automatic cloud backup; Settings only reminds you when your last export is over 30 days old.
 - CSV files you pick for import are read on this device only; imported rows follow the same private/shared rules as manual entries.
 - A vault document you open/share through the system share sheet.
 - Renewal reminders, if you turn them on, are scheduled **on this phone only** — there is no push server and no notification token. Private renewals never show their name or amount in a reminder.
