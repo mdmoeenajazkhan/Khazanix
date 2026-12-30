@@ -1,0 +1,19 @@
+name: Epic
+description: A roadmap theme with child stories/tasks (Now/Next/Later)
+title: "[Epic] "
+labels: [epic]
+body:
+  - type: textarea
+    id: why
+    attributes: { label: Why, description: "Problem, evidence (competitive/user), and what success looks like. Link analysis docs." }
+    validations: { required: true }
+  - type: textarea
+    id: roadmap
+    attributes: { label: "Roadmap (Now / Next / Later)", description: "Child stories/tasks per phase with issue refs once created." }
+    validations: { required: true }
+  - type: textarea
+    id: nongoals
+    attributes: { label: Non-goals, description: "Explicitly out of scope (e.g. payroll, SMS access, per-seat pricing)." }
+  - type: textarea
+    id: risks
+    attributes: { label: Risks & decisions, description: "Owner decisions needed, privacy-promise impact, migration risk." }

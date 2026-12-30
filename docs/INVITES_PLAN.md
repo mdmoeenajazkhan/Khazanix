@@ -18,7 +18,17 @@ ship without any account, and (2) auth/invite/sync on Supabase.
 
 Related: [PRD](PRD.md) · [ARCHITECTURE](ARCHITECTURE.md) ·
 [SCHEMA](SCHEMA.md) · [SECURITY_AND_PRIVACY](SECURITY_AND_PRIVACY.md) ·
-[DESIGN](DESIGN.md)
+[DESIGN](DESIGN.md) · [COMPETITIVE_MEMBERS](COMPETITIVE_MEMBERS.md)
+
+**Workspace generalisation (Epic #33, 2026-12-30):** the members/groups
+competitive analysis recommends generalising the single household into
+**Workspaces** (household/group/company, same engine; relationship =
+optional free-text label, display-only). This plan's M2–M3 then apply per
+workspace: story #37 extends invites from one household to any workspace
+(invite carries workspace + pre-assigned role, placeholder profile claimed
+on accept). Nothing here is implemented beyond M1, and owner decisions
+**D-1, D-3, D-5, D-6 and E2EE vs RLS remain open** — recommendations were
+presented 2026-12-30 but not decided; do not treat them as settled.
 
 ---
 
