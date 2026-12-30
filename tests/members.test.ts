@@ -30,6 +30,8 @@ function member(patch: Partial<HouseholdMember>): HouseholdMember {
     is_deleted: 0,
     visibility: 'shared',
     display_name: 'Member',
+    member_label: '',
+    is_placeholder: 1,
     role: 'member',
     status: 'active',
     color: '#0F766E',
@@ -252,15 +254,15 @@ describe('M1 backup compatibility', () => {
       tables: legacySnapshot(),
     };
     const validated = validateBackupPayload(JSON.parse(JSON.stringify(v1)));
-    assert.equal(validated.schema_version, 6);
+    assert.equal(validated.schema_version, 7);
     assert.equal(validated.tables.transactions[1].created_by, BASE_IDS.memberSecond);
     assert.equal(validated.tables.household_members[1].role, 'member');
   });
 
   it('rejects a future schema_version', () => {
     assert.throws(
-      () => validateBackupPayload({ schema_version: 7, tables: legacySnapshot() }),
-      /Unsupported backup schema_version 7/
+      () => validateBackupPayload({ schema_version: 8, tables: legacySnapshot() }),
+      /Unsupported backup schema_version 8/
     );
   });
 

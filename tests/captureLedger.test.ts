@@ -107,7 +107,7 @@ describe('UI-3 capture helpers', () => {
   it('orders recent/frequent categories by frequency then recency, per member', () => {
     assert.deepEqual(recentFrequentCategoryIds(rows, categories, 'expense', BASE_IDS.memberOwner), ['cat-dining', 'cat-auto']);
     assert.deepEqual(recentFrequentCategoryIds(rows, categories, 'income', BASE_IDS.memberOwner), ['cat-salary']);
-    // Spouse's private dining habit does not leak into my ordering counts.
+    // Another member's private dining habit does not leak into my ordering counts.
     assert.deepEqual(recentFrequentCategoryIds(rows, categories, 'expense', BASE_IDS.memberSecond), ['cat-dining']);
   });
 

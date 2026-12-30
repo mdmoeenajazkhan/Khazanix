@@ -546,6 +546,20 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_snapshots_scope_date ON net_worth_snapshots (member_id, snapshot_date);
     `,
   },
+  {
+    version: 7,
+    name: '007_member_profiles',
+    // #34: optional display-only member_label (free text, never read by
+    // scope/permission/aggregate logic) + explicit is_placeholder flag
+    // (person in the ledger with no login/device yet; claim is #37).
+    // Existing non-owner members default to placeholder (no login exists
+    // yet); the owner uses this device.
+    sql: `
+      ALTER TABLE household_members ADD COLUMN member_label TEXT NOT NULL DEFAULT '';
+      ALTER TABLE household_members ADD COLUMN is_placeholder INTEGER NOT NULL DEFAULT 1 CHECK (is_placeholder IN (0, 1));
+      UPDATE household_members SET is_placeholder = 0 WHERE role = 'owner' OR auth_user_id IS NOT NULL;
+    `,
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

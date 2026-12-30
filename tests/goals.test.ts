@@ -53,9 +53,9 @@ function category(id: string, name: string): Category {
 }
 const members: HouseholdMember[] = [
   { id: OWNER, household_id: 'h1', created_by: OWNER, updated_at: TS, is_deleted: 0, visibility: 'shared',
-    display_name: 'Owner', role: 'owner', status: 'active', color: '#111', joined_at: TS, auth_user_id: null },
+    display_name: 'Owner', member_label: '', is_placeholder: 0, role: 'owner', status: 'active', color: '#111', joined_at: TS, auth_user_id: null },
   { id: 'm-viewer', household_id: 'h1', created_by: OWNER, updated_at: TS, is_deleted: 0, visibility: 'shared',
-    display_name: 'Viewer', role: 'viewer', status: 'active', color: '#222', joined_at: TS, auth_user_id: null },
+    display_name: 'Viewer', member_label: '', is_placeholder: 1, role: 'viewer', status: 'active', color: '#222', joined_at: TS, auth_user_id: null },
 ];
 
 describe('#22 goals monthly-needed boundaries', () => {
@@ -235,7 +235,7 @@ describe('#22 backup + schema v6', () => {
     assert.equal(sample.savings_goals.length, 1);
     assert.equal(sample.wealth_items.length, 2);
     const payload = buildBackupPayload({ ...base, ...sample });
-    assert.equal(payload.schema_version, 6);
+    assert.equal(payload.schema_version, 7);
     const validated = validateBackupPayload(JSON.parse(JSON.stringify(payload)));
     assert.equal(validated.tables.savings_goals.length, 1);
     assert.equal(validated.tables.goal_contributions.length, 1);
@@ -247,7 +247,7 @@ describe('#22 backup + schema v6', () => {
     }
     const imported = validateBackupPayload(v5);
     assert.deepEqual(imported.tables.savings_goals, []);
-    assert.equal(imported.schema_version, 6);
+    assert.equal(imported.schema_version, 7);
   });
   it('migration v6 creates goal/wealth tables with sync metadata (node:sqlite)', (t) => {
     let DatabaseSync: new (path: string) => {

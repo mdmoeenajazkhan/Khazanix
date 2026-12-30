@@ -257,14 +257,20 @@ export class WebKhazanixRepository implements KhazanixRepository {
     name: string;
     role: Exclude<MemberRole, 'owner'>;
     actorId: MemberId;
+    member_label?: string;
+    is_placeholder?: 0 | 1;
   }): Promise<HouseholdMember> {
     const snap = this.ensureSnapshot();
-    const error = addMemberError(snap.household_members, input.actorId, input.name, input.role);
+    const error = addMemberError(
+      snap.household_members, input.actorId, input.name, input.role, input.member_label ?? ''
+    );
     if (error) throw new Error(error);
     const ts = nowIsoUtc();
     const member: HouseholdMember = {
       ...createSyncMetadata({ id: generateId(), created_by: input.actorId, updated_at: ts }),
       display_name: input.name.trim(),
+      member_label: input.member_label?.trim() ?? '',
+      is_placeholder: input.is_placeholder ?? 1,
       role: input.role,
       status: 'active',
       color: nextMemberColor(snap.household_members),
@@ -281,6 +287,8 @@ export class WebKhazanixRepository implements KhazanixRepository {
     actorId: MemberId;
     display_name?: string;
     role?: MemberRole;
+    member_label?: string;
+    is_placeholder?: 0 | 1;
   }): Promise<HouseholdMember> {
     const snap = this.ensureSnapshot();
     const error = updateMemberError(snap.household_members, input.actorId, input.id, input);
@@ -289,6 +297,10 @@ export class WebKhazanixRepository implements KhazanixRepository {
     if (!member) throw new Error('Member not found.');
     if (input.display_name !== undefined) member.display_name = input.display_name.trim();
     if (input.role !== undefined) member.role = input.role;
+    if (input.member_label !== undefined) member.member_label = input.member_label.trim();
+    if (input.is_placeholder !== undefined) {
+      member.is_placeholder = member.role === 'owner' ? 0 : input.is_placeholder;
+    }
     member.updated_at = nowIsoUtc();
     const invariant = ownerInvariantError(snap.household_members);
     if (invariant) throw new Error(invariant);

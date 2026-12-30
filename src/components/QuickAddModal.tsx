@@ -389,7 +389,11 @@ function QuickAddForm({ onClose, editing }: { onClose: () => void; editing: Tran
         {writableMembers.map((member) => (
           <Chip
             key={member.id}
-            label={member.display_name}
+            label={
+              member.member_label?.trim()
+                ? `${member.display_name} · ${member.member_label.trim()}`
+                : member.display_name
+            }
             selected={member.id === memberId}
             accessibilityLabel={`Added by ${member.display_name}`}
             onPress={() => setMemberId(member.id)}

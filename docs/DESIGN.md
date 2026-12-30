@@ -21,7 +21,7 @@ Khazanix v0.1.0 is a coherent MVP: a consistent dark theme, a clear 5-tab struct
 (Dashboard, Ledger, Renewals, Vault, Settings), and sensible primitives
 (`Card`, `SectionHeader`, `Badge`, `EmptyState`). Its weakness is not polish — it is
 that it currently reads as a **developer-built finance dashboard** rather than a
-household product both partners enjoy using daily:
+household product everyone in the household enjoys using daily:
 
 - The primary job — logging a spend — takes a 10-field form, so capture friction
   threatens the habit the whole product depends on.
@@ -70,11 +70,14 @@ every row, soft delete only, INR/`en-IN` defaults, no secrets in the client.
 
 ### Personas (from PRD, design-relevant traits)
 
-- **Primary owner (`me`)** — sets up accounts/policies, reviews monthly, manages
+- **Primary owner** — sets up accounts/policies, reviews monthly, manages
   backups. Tolerates density; wants totals, trends, and export.
-- **Spouse (`spouse`)** — logs shared/personal spends quickly, checks what is due,
-  finds policy documents/helplines. Needs speed, plain language, large targets.
-  Design every flow for this persona first; the owner loses nothing.
+- **Another member (any person, added by name — #34)** — logs shared/personal
+  spends quickly, checks what is due, finds policy documents/helplines. Needs
+  speed, plain language, large targets. Design every flow for this persona
+  first; the owner loses nothing. Relationship is never assumed: an optional
+  label (e.g. Amma, Flatmate) is display-only, and a person with no login yet
+  is a placeholder member whose entries/budgets/goals are kept for them.
 
 ---
 
@@ -256,7 +259,7 @@ Extract from today's duplicated screen styles into `src/components/`:
 | `BottomSheet` | Quick Add / Add Renewal / Add Vault shells (grabber, swipe-down, keyboard-safe) |
 | `ListRow` | Ledger/vault/settings rows with icon, title, meta, trailing amount/chevron |
 | `MoneyText` | Tabular numerals, signed/colour rules in one place |
-| `Avatar` | Member initials with stable colours (me/spouse identity everywhere) |
+| `Avatar` | Member initials with stable colours (member identity everywhere) |
 | `Badge` | Keep, re-tokenised |
 | `EmptyState` | Icon + title + description + **CTA button** |
 | `Toast` / `UndoSnackbar` | Replaces success `Alert`s; delete-with-undo |
@@ -270,7 +273,7 @@ not a copy.
 
 | Today | Target |
 |---|---|
-| `Your Name (me)` / `Spouse Name (spouse)` | Your name / Partner's name |
+| `Your Name (me)` / `Spouse Name (spouse)` | Your name / Add another person (optional) — names only (#34) |
 | `expo-sqlite (WAL)` / `Web Preview Store` | Stored on this device |
 | `EXPO_PUBLIC_SUPABASE_URL: unset` | Family sync: not set up yet (details under Advanced) |
 | `Soft-delete transaction? … (is_deleted = 1)` | Delete this entry? (Undo available) |
@@ -547,7 +550,7 @@ reader pass on primary flows).
 - [x] Vault item without a file offers Attach; with a file shows preview/open.
       *Search, grid/list, photo thumbnails + in-app preview, PDF Open/Share,
       Attach via existing pickers. Picker/preview not yet device-verified.*
-- [ ] Spouse-persona task test passes: log spend, find next renewal, open policy.
+- [ ] Member-persona task test passes: log spend, find next renewal, open policy.
       *Not yet run — device task test still owed, together with the UI-1 → UI-4
       Expo Go smoke, 130% font scaling and a screen-reader pass.*
 
@@ -575,7 +578,7 @@ with both household members before/after each phase:
 
 - Time + taps to log a typical UPI expense (target ≤10s / ≤3 taps).
 - Time to answer "how much is left this month / what is due next" from Home (≤5s).
-- Spouse can complete log-spend, find-renewal, open-policy unaided.
+- A non-owner member can complete log-spend, find-renewal, open-policy unaided.
 - Zero developer strings visible outside Advanced; zero essential text <12px.
 
 ## 9. Risks and constraints

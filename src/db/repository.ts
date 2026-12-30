@@ -204,12 +204,22 @@ export interface KhazanixRepository {
    * are owner/admin/member/viewer with exactly one owner (D-2), and a
    * removed member is soft-deleted with their entries left attributed.
    */
-  addMember(input: { name: string; role: Exclude<MemberRole, 'owner'>; actorId: MemberId }): Promise<HouseholdMember>;
+  addMember(input: {
+    name: string;
+    role: Exclude<MemberRole, 'owner'>;
+    actorId: MemberId;
+    /** Optional display-only label (#34); never read by logic. */
+    member_label?: string;
+    /** Default 1: no login/device yet (#34). */
+    is_placeholder?: 0 | 1;
+  }): Promise<HouseholdMember>;
   updateMember(input: {
     id: MemberId;
     actorId: MemberId;
     display_name?: string;
     role?: MemberRole;
+    member_label?: string;
+    is_placeholder?: 0 | 1;
   }): Promise<HouseholdMember>;
   removeMember(input: { id: MemberId; actorId: MemberId }): Promise<void>;
   updateMemberName(memberId: MemberId, displayName: string): Promise<void>;

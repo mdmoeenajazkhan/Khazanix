@@ -14,8 +14,8 @@ import {
 import { getCategoryDisplayName } from './finance';
 import { migrateLegacySnapshot } from './members';
 
-/** v6 = #22 goals/contributions/wealth/snapshots. v1–v5 backups still import (missing defaults). */
-export const BACKUP_SCHEMA_VERSION = 6;
+/** v7 = #34 member label/placeholder. v1–v6 backups still import (empty label, placeholder default). */
+export const BACKUP_SCHEMA_VERSION = 7;
 
 export function nowIsoUtc(): string {
   return new Date().toISOString();
@@ -216,8 +216,9 @@ function isRecordWithSyncMeta(item: unknown): item is SyncMetadata {
 
 /**
  * Strictly validates a parsed JSON backup before importing. Accepts
- * schema v1 (legacy me/spouse, migrated on the way in), v2 (M1), v3 (#19)
- * v4 (#18 budgets), v5 (#20) and v6 (#22; older backups import with defaults).
+ * schema v1 (legacy me/spouse, migrated on the way in), v2 (M1), v3 (#19),
+ * v4 (#18 budgets), v5 (#20), v6 (#22) and v7 (#34 member profiles;
+ * older backups import with defaults, empty member label).
  */
 export function validateBackupPayload(input: unknown): BackupPayload {
   if (!input || typeof input !== 'object') {
