@@ -392,6 +392,15 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_members_household_status ON household_members (household_id, status);
     `,
   },
+  {
+    version: 3,
+    name: '003_reminders_and_vault_expiry',
+    // #19: per-renewal reminder opt-out + vault document expiry.
+    sql: `
+      ALTER TABLE recurring_renewals ADD COLUMN reminders_enabled INTEGER NOT NULL DEFAULT 1 CHECK (reminders_enabled IN (0, 1));
+      ALTER TABLE attachments ADD COLUMN expiry_date TEXT;
+    `,
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

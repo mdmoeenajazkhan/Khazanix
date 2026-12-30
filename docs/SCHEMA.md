@@ -1,7 +1,7 @@
 # Database Schema — Khazanix
 
 This document is the source of truth for parity between:
-- **Local SQLite:** [`src/db/schema.ts`](../src/db/schema.ts) (`expo-sqlite`, version `2` — M1 N-member local model; v1 was the fixed `me`/`spouse` schema)
+- **Local SQLite:** [`src/db/schema.ts`](../src/db/schema.ts) (`expo-sqlite`, version `3` — #19 reminder opt-out + vault expiry; v2 was M1 N-member local model, v1 the fixed `me`/`spouse` schema)
 - **Cloud PostgreSQL + RLS Draft:** [`supabase/migrations/001_init.sql`](../supabase/migrations/001_init.sql)
 
 ## Shared Sync Metadata Columns (Required on Every Table)
@@ -41,7 +41,7 @@ Migration v2 rebuilds all 7 tables dropping the v1 `('me', 'spouse')` CHECKs,
 rewrites `created_by` `me` → owner member id / `spouse` → second member id,
 and maps role `partner` → `member` (D-4: the former fixed spouse is a normal
 member). Web `localStorage` snapshots and v1 JSON backups migrate the same
-way (`src/utils/members.ts`); backup `schema_version` is now `2`, v1 imports
+way (`src/utils/members.ts`); backup `schema_version` is now `3`, v1/v2 imports
 still accepted.
 
 ### 3. `accounts`
@@ -101,6 +101,7 @@ Irregular/recurring commitments driving the sinking-fund monthly reserve calcula
 - `policy_number` (`TEXT`, nullable)
 - `notes` (`TEXT`, nullable)
 - `last_paid_at` (`TEXT` / `date`, nullable)
+- `reminders_enabled` (`INTEGER` / `smallint`, NOT NULL, default `1` — per-renewal reminder opt-out, #19; schema v3)
 - `is_sample` (`INTEGER` / `smallint`, NOT NULL, default `0`)
 
 ### 7. `attachments`
@@ -115,6 +116,7 @@ Receipts, invoices, insurance policies, and metadata notes linked to transaction
 - `provider` (`TEXT`, nullable)
 - `policy_number` (`TEXT`, nullable)
 - `notes` (`TEXT`, nullable)
+- `expiry_date` (`TEXT` / `date`, nullable, `YYYY-MM-DD` — document expiry, #19; schema v3)
 - `is_sample` (`INTEGER` / `smallint`, NOT NULL, default `0`)
 - Postgres-only: `storage_path` (`TEXT`, nullable — Supabase Storage path for Phase 2/3)
 

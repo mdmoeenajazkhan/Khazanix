@@ -29,6 +29,7 @@ import {
   todayIsoDate,
   totalMonthlyReserve,
 } from '../utils/finance';
+import { renewalAuditByProvider, renewalPriceChange, reserveHealth } from '../utils/reminders';
 
 /**
  * Renewals (UI-4, DESIGN §5.6): grouped by urgency, reserve progress per
@@ -45,6 +46,7 @@ export function RenewalsScreen({
 }) {
   const {
     renewals,
+    transactions,
     categories,
     accounts,
     scope,
@@ -72,6 +74,11 @@ export function RenewalsScreen({
   const annualTotal = useMemo(
     () => scopedRenewals.reduce((sum, r) => sum + annualEquivalentForRenewal(r.amount, r.frequency), 0),
     [scopedRenewals]
+  );
+  const health = useMemo(() => reserveHealth(scopedRenewals), [scopedRenewals]);
+  const audit = useMemo(
+    () => renewalAuditByProvider(scopedRenewals, categories),
+    [scopedRenewals, categories]
   );
   const fmt = (value: number) => formatCurrency(value, currencySymbol, currencyCode);
 
@@ -161,6 +168,30 @@ export function RenewalsScreen({
         </Text>
       </Card>
 
+      {health.behindCount > 0 ? (
+        <Card style={styles.healthCard}>
+          <Text style={styles.healthTitle}>Set aside {fmt(health.behindTotal)} more</Text>
+          <Text style={styles.summaryFormula}>
+            {health.behindCount} renewal{health.behindCount === 1 ? ' is' : 's are'} due within
+            30 days with more than a month&apos;s set-aside still to find. The plan so far does not
+            cover {health.behindCount === 1 ? 'it' : 'them'} yet.
+          </Text>
+        </Card>
+      ) : null}
+      {audit.length > 1 ? (
+        <Card style={styles.summaryCard}>
+          <SectionHeader title="Where the yearly money goes" />
+          {audit.slice(0, 5).map((group) => (
+            <View key={group.label} style={styles.auditRow}>
+              <Text style={styles.detailLine}>
+                {group.label} · {group.count} renewal{group.count === 1 ? '' : 's'}
+              </Text>
+              <Text style={styles.progressLabel}>{fmt(group.annualTotal)} / yr</Text>
+            </View>
+          ))}
+        </Card>
+      ) : null}
+
       {scopedRenewals.length === 0 ? (
         <EmptyState
           title="No renewals tracked"
@@ -225,6 +256,24 @@ export function RenewalsScreen({
                   </Text>
                   {item.policy_number ? (
                     <Text style={styles.detailLine}>Policy / Ref: {item.policy_number}</Text>
+                  ) : null}
+                  {days <= 30 && progress.target - progress.setAside > 0.5 ? (
+                    <Text style={styles.detailLine}>
+                      Still to set aside: {fmt(Math.max(0, progress.target - progress.setAside))}
+                    </Text>
+                  ) : null}
+                  {(() => {
+                    const change = renewalPriceChange(item, transactions);
+                    return change ? (
+                      <Text style={styles.detailLine}>
+                        Price changed: last paid {fmt(change.latestAmount)}, before that{' '}
+                        {fmt(change.previousAmount)} ({change.difference > 0 ? '+' : ''}
+                        {fmt(change.difference)}).
+                      </Text>
+                    ) : null;
+                  })()}
+                  {item.reminders_enabled === 0 ? (
+                    <Text style={styles.summaryFormula}>Reminders off for this renewal.</Text>
                   ) : null}
                   <View style={styles.cardActions}>
                     <Button
@@ -333,6 +382,9 @@ const createStyles = (colors: ThemeColors) =>
     summarySecondary: { ...typography.heading, color: colors.text, fontVariant: ['tabular-nums'] },
     summaryFormula: { ...typography.caption, color: colors.textMuted },
     group: { gap: spacing.md },
+    healthCard: { gap: spacing.sm, borderColor: colors.warning },
+    healthTitle: { ...typography.bodyStrong, color: colors.warning },
+    auditRow: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.md },
     card: { gap: spacing.sm },
     cardHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md },
     cardTitle: { ...typography.bodyStrong, color: colors.text },

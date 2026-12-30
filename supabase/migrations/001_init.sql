@@ -101,6 +101,7 @@ create table if not exists public.recurring_renewals (
   policy_number text,
   notes text,
   last_paid_at date,
+  reminders_enabled smallint not null default 1 check (reminders_enabled in (0, 1)),
   is_sample smallint not null default 0 check (is_sample in (0, 1))
 );
 
@@ -126,6 +127,7 @@ create table if not exists public.attachments (
   provider text,
   policy_number text,
   notes text,
+  expiry_date date,
   is_sample smallint not null default 0 check (is_sample in (0, 1))
 );
 

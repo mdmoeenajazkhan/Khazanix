@@ -62,6 +62,7 @@ const DEFAULT_PREFS: DevicePreferences = {
   has_completed_onboarding: false,
   theme_preference: 'system',
   category_rules: [],
+  reminders_enabled: false,
 };
 
 export class SqliteKhazanixRepository implements KhazanixRepository {
@@ -625,6 +626,7 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
       policy_number: input.policy_number?.trim() || null,
       notes: input.notes?.trim() || null,
       last_paid_at: null,
+      reminders_enabled: input.reminders_enabled === false ? 0 : 1,
       is_sample: 0,
     };
 
@@ -632,8 +634,8 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
       `INSERT INTO recurring_renewals (
         id, household_id, created_by, updated_at, is_deleted, visibility,
         title, category_id, account_id, amount, frequency, next_due_date,
-        auto_debit, provider, policy_number, notes, last_paid_at, is_sample
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        auto_debit, provider, policy_number, notes, last_paid_at, reminders_enabled, is_sample
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         record.id,
         record.household_id,
@@ -652,6 +654,7 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
         record.policy_number,
         record.notes,
         record.last_paid_at,
+        record.reminders_enabled ?? 1,
         record.is_sample,
       ]
     );
@@ -741,6 +744,7 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
         provider: input.provider ?? null,
         policy_number: input.policy_number ?? null,
         notes: input.notes ?? null,
+        reminders_enabled: input.reminders_enabled ?? existing.reminders_enabled !== 0,
         visibility: input.visibility ?? existing.visibility,
       },
       nowIsoUtc()
@@ -749,12 +753,12 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
       `UPDATE recurring_renewals
        SET title = ?, category_id = ?, account_id = ?, amount = ?, frequency = ?,
            next_due_date = ?, auto_debit = ?, provider = ?, policy_number = ?,
-           notes = ?, visibility = ?, updated_at = ?
+           notes = ?, reminders_enabled = ?, visibility = ?, updated_at = ?
        WHERE id = ?`,
       [
         updated.title, updated.category_id, updated.account_id, updated.amount,
         updated.frequency, updated.next_due_date, updated.auto_debit, updated.provider,
-        updated.policy_number, updated.notes, updated.visibility, updated.updated_at, updated.id,
+        updated.policy_number, updated.notes, updated.reminders_enabled ?? 1, updated.visibility, updated.updated_at, updated.id,
       ]
     );
     return updated;
@@ -787,6 +791,7 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
       provider: input.provider?.trim() || null,
       policy_number: input.policy_number?.trim() || null,
       notes: input.notes?.trim() || null,
+      expiry_date: input.expiry_date?.trim() || null,
       is_sample: 0,
     };
 
@@ -794,8 +799,8 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
       `INSERT INTO attachments (
         id, household_id, created_by, updated_at, is_deleted, visibility,
         title, attachment_type, linked_entity_type, linked_entity_id,
-        file_name, mime_type, local_file_uri, provider, policy_number, notes, is_sample
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        file_name, mime_type, local_file_uri, provider, policy_number, notes, expiry_date, is_sample
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         record.id,
         record.household_id,
@@ -813,6 +818,7 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
         record.provider,
         record.policy_number,
         record.notes,
+        record.expiry_date ?? null,
         record.is_sample,
       ]
     );
@@ -847,6 +853,7 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
         provider: input.provider ?? null,
         policy_number: input.policy_number ?? null,
         notes: input.notes ?? null,
+        expiry_date: input.expiry_date ?? existing.expiry_date ?? null,
         visibility: input.visibility ?? existing.visibility,
       },
       nowIsoUtc()
@@ -855,7 +862,7 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
       `UPDATE attachments
        SET title = ?, attachment_type = ?, linked_entity_type = ?, linked_entity_id = ?,
            file_name = ?, mime_type = ?, local_file_uri = ?, provider = ?,
-           policy_number = ?, notes = ?, visibility = ?, updated_at = ?
+           policy_number = ?, notes = ?, expiry_date = ?, visibility = ?, updated_at = ?
        WHERE id = ?`,
       [
         updated.title, updated.attachment_type, updated.linked_entity_type,
@@ -918,8 +925,8 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
           `INSERT OR REPLACE INTO recurring_renewals (
             id, household_id, created_by, updated_at, is_deleted, visibility,
             title, category_id, account_id, amount, frequency, next_due_date,
-            auto_debit, provider, policy_number, notes, last_paid_at, is_sample
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            auto_debit, provider, policy_number, notes, last_paid_at, reminders_enabled, is_sample
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             r.id,
             r.household_id,
@@ -938,6 +945,7 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
             r.policy_number,
             r.notes,
             r.last_paid_at,
+            r.reminders_enabled ?? 1,
             r.is_sample,
           ]
         );
@@ -976,8 +984,8 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
           `INSERT OR REPLACE INTO attachments (
             id, household_id, created_by, updated_at, is_deleted, visibility,
             title, attachment_type, linked_entity_type, linked_entity_id,
-            file_name, mime_type, local_file_uri, provider, policy_number, notes, is_sample
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            file_name, mime_type, local_file_uri, provider, policy_number, notes, expiry_date, is_sample
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             att.id,
             att.household_id,
@@ -995,6 +1003,7 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
             att.provider,
             att.policy_number,
             att.notes,
+            att.expiry_date ?? null,
             att.is_sample,
           ]
         );
@@ -1129,12 +1138,12 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
           `INSERT OR REPLACE INTO recurring_renewals (
             id, household_id, created_by, updated_at, is_deleted, visibility,
             title, category_id, account_id, amount, frequency, next_due_date,
-            auto_debit, provider, policy_number, notes, last_paid_at, is_sample
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            auto_debit, provider, policy_number, notes, last_paid_at, reminders_enabled, is_sample
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             r.id, r.household_id, r.created_by, r.updated_at, r.is_deleted, r.visibility,
             r.title, r.category_id, r.account_id, r.amount, r.frequency, r.next_due_date,
-            r.auto_debit, r.provider, r.policy_number, r.notes, r.last_paid_at, r.is_sample ?? 0,
+            r.auto_debit, r.provider, r.policy_number, r.notes, r.last_paid_at, r.reminders_enabled ?? 1, r.is_sample ?? 0,
           ]
         );
         mergedCount += 1;
@@ -1161,13 +1170,13 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
           `INSERT OR REPLACE INTO attachments (
             id, household_id, created_by, updated_at, is_deleted, visibility,
             title, attachment_type, linked_entity_type, linked_entity_id,
-            file_name, mime_type, local_file_uri, provider, policy_number, notes, is_sample
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            file_name, mime_type, local_file_uri, provider, policy_number, notes, expiry_date, is_sample
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             att.id, att.household_id, att.created_by, att.updated_at, att.is_deleted, att.visibility,
             att.title, att.attachment_type, att.linked_entity_type, att.linked_entity_id,
             att.file_name, att.mime_type, att.local_file_uri, att.provider, att.policy_number,
-            att.notes, att.is_sample ?? 0,
+            att.notes, att.expiry_date ?? null, att.is_sample ?? 0,
           ]
         );
         mergedCount += 1;

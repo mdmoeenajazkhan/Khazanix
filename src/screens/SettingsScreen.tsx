@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Platform, StyleSheet, Switch, Text, View } from 'react-native';
+import { Linking, Platform, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { AccountFormSheet } from '../components/AccountFormSheet';
 import { ImportSheet } from '../components/ImportSheet';
@@ -24,6 +24,11 @@ import {
   promptBiometricAuth,
   type BiometricStatus,
 } from '../services/biometricService';
+import {
+  getReminderPermission,
+  requestReminderPermission,
+  type ReminderPermission,
+} from '../services/reminderService';
 import { getSupabaseSyncReadiness } from '../services/supabaseConfig';
 import { CURRENCY_OPTIONS, type HouseholdMember, type ThemePreference } from '../types/domain';
 import { roleLabel } from '../utils/members';
@@ -63,6 +68,7 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
   const [busy, setBusy] = useState(false);
   const [accountFormOpen, setAccountFormOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [reminderPermission, setReminderPermission] = useState<ReminderPermission>('undetermined');
   const supabaseStatus = getSupabaseSyncReadiness();
 
   const householdName = householdNameDraft ?? household?.name ?? 'Our Family Finance';
@@ -71,6 +77,9 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
     let active = true;
     void getBiometricStatus().then((status) => {
       if (active) setBiometricStatus(status);
+    });
+    void getReminderPermission().then((status) => {
+      if (active) setReminderPermission(status);
     });
     return () => {
       active = false;
@@ -100,6 +109,27 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
           );
       }
     );
+  };
+
+  const handleToggleReminders = async (next: boolean) => {
+    if (!next) {
+      await updatePreferences({ reminders_enabled: false });
+      showToast({ message: 'Renewal reminders off. Due dates still show in the app.' });
+      return;
+    }
+    const permission = await requestReminderPermission();
+    setReminderPermission(permission);
+    if (permission === 'granted') {
+      await updatePreferences({ reminders_enabled: true });
+      showToast({ message: 'Reminders on — scheduled on this phone, 30/7/1 days before due.' });
+    } else {
+      showMessage(
+        'Notifications not allowed',
+        permission === 'unsupported'
+          ? 'Reminders need the Android or iOS app. Due dates still show on Home and Renewals.'
+          : 'Khazanix cannot send reminders without notification permission. Due dates still show on Home and Renewals; you can allow notifications in your phone Settings.'
+      );
+    }
   };
 
   const handleToggleBiometric = async (next: boolean) => {
@@ -388,6 +418,40 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
           owner&apos;s view can see it, and backups/exports include private entries. Family
           sync with per-member privacy is not set up yet.
         </Text>
+      </Card>
+
+      <SectionHeader title="Renewal reminders" subtitle="On this phone only — no server" />
+      <Card style={styles.card}>
+        <View style={styles.rowBetween}>
+          <View style={styles.flex}>
+            <Text style={styles.actionTitle}>Remind me before renewals are due</Text>
+            <Text style={styles.actionDesc}>
+              {reminderPermission === 'unsupported'
+                ? 'Needs the Android or iOS app; due dates still show in the app.'
+                : reminderPermission === 'denied'
+                  ? 'Notification permission is off for Khazanix in your phone Settings.'
+                  : '30, 7 and 1 day before each due date at 9am. Private renewals never show their name. Turn individual renewals off in their edit form.'}
+            </Text>
+          </View>
+          <Switch
+            accessibilityLabel="Renewal reminders"
+            value={prefs.reminders_enabled && reminderPermission === 'granted'}
+            onValueChange={(next) => void handleToggleReminders(next)}
+            trackColor={{ false: colors.borderStrong, true: colors.primaryDark }}
+            thumbColor={prefs.reminders_enabled ? colors.primary : colors.textMuted}
+          />
+        </View>
+        <View style={styles.sep} />
+        <ListRow
+          title="What Khazanix never collects"
+          subtitle="No account, no SMS access, no ads, no loan offers — our privacy promise."
+          onPress={() =>
+            void Linking.openURL(
+              'https://github.com/mdmoeenajazkhan/khazanix/blob/main/docs/WHAT_WE_NEVER_COLLECT.md'
+            )
+          }
+          trailing={<RowChevron />}
+        />
       </Card>
 
       <SectionHeader title="Import & Capture" subtitle="Faster entry, still on this device" />

@@ -93,6 +93,8 @@ export interface RecurringRenewal extends SyncMetadata {
   policy_number: string | null;
   notes: string | null;
   last_paid_at: string | null;
+  /** Per-renewal reminder opt-out (#19); undefined/1 = reminders on. */
+  reminders_enabled?: 0 | 1;
   is_sample: 0 | 1;
 }
 
@@ -107,6 +109,8 @@ export interface Attachment extends SyncMetadata {
   provider: string | null;
   policy_number: string | null;
   notes: string | null;
+  /** Document expiry YYYY-MM-DD (#19); null/undefined = no expiry tracked. */
+  expiry_date?: string | null;
   is_sample: 0 | 1;
 }
 
@@ -122,6 +126,8 @@ export interface DevicePreferences {
   theme_preference: ThemePreference;
   /** Learned description -> category rules for capture/import (#17). */
   category_rules: { match: string; category_id: string }[];
+  /** Local renewal reminders on this device (#19); off until user enables. */
+  reminders_enabled: boolean;
 }
 
 export interface DatabaseSnapshot {

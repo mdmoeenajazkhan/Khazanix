@@ -68,6 +68,7 @@ const DEFAULT_PREFS: DevicePreferences = {
   has_completed_onboarding: false,
   theme_preference: 'system',
   category_rules: [],
+  reminders_enabled: false,
 };
 
 function readStorage(key: string): string | null {
@@ -403,6 +404,7 @@ export class WebKhazanixRepository implements KhazanixRepository {
       policy_number: input.policy_number?.trim() || null,
       notes: input.notes?.trim() || null,
       last_paid_at: null,
+      reminders_enabled: input.reminders_enabled === false ? 0 : 1,
       is_sample: 0,
     };
     snap.recurring_renewals.push(record);
@@ -474,6 +476,7 @@ export class WebKhazanixRepository implements KhazanixRepository {
         provider: input.provider ?? null,
         policy_number: input.policy_number ?? null,
         notes: input.notes ?? null,
+        reminders_enabled: input.reminders_enabled ?? existing.reminders_enabled !== 0,
         visibility: input.visibility ?? existing.visibility,
       },
       nowIsoUtc()
@@ -510,6 +513,7 @@ export class WebKhazanixRepository implements KhazanixRepository {
       provider: input.provider?.trim() || null,
       policy_number: input.policy_number?.trim() || null,
       notes: input.notes?.trim() || null,
+      expiry_date: input.expiry_date?.trim() || null,
       is_sample: 0,
     };
     snap.attachments.push(record);
@@ -544,6 +548,7 @@ export class WebKhazanixRepository implements KhazanixRepository {
         provider: input.provider ?? null,
         policy_number: input.policy_number ?? null,
         notes: input.notes ?? null,
+        expiry_date: input.expiry_date ?? existing.expiry_date ?? null,
         visibility: input.visibility ?? existing.visibility,
       },
       nowIsoUtc()
