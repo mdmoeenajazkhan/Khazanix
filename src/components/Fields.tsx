@@ -27,6 +27,7 @@ interface TextFieldProps {
   autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
   multiline?: boolean;
   accessibilityLabel?: string;
+  secureTextEntry?: boolean;
 }
 
 /** Labelled text input with inline hint/error (DESIGN.md §4.4). */
@@ -41,6 +42,7 @@ export function TextField({
   autoCapitalize = 'sentences',
   multiline = false,
   accessibilityLabel,
+  secureTextEntry = false,
 }: TextFieldProps) {
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
@@ -56,6 +58,7 @@ export function TextField({
         keyboardType={keyboardType}
         autoCapitalize={autoCapitalize}
         multiline={multiline}
+        secureTextEntry={secureTextEntry}
         style={[styles.input, multiline && styles.inputMultiline, error ? styles.inputError : null]}
       />
       {error ? (

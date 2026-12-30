@@ -1,3 +1,4 @@
+import * as Crypto from 'expo-crypto';
 import * as DocumentPicker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
@@ -9,6 +10,12 @@ import {
   serializeTransactionsToCsv,
   validateBackupPayload,
 } from '../utils/sync';
+import {
+  decryptBackupEnvelope,
+  encryptBackupPayload,
+  isEncryptedBackup,
+  type EncryptedBackupEnvelope,
+} from '../utils/encryptedBackup';
 
 function fileDateStamp(): string {
   return new Date().toISOString().slice(0, 10);
@@ -133,4 +140,61 @@ export async function pickCsvText(): Promise<{ fileName: string; text: string } 
     text = await new File(asset.uri).text();
   }
   return { fileName: asset.name ?? 'import.csv', text };
+}
+
+/** Password-encrypted backup archive (#21); password is never stored. */
+export async function exportEncryptedBackup(
+  snapshot: DatabaseSnapshot,
+  password: string,
+  appVersion = '0.2.0'
+): Promise<{ fileName: string; shared: boolean }> {
+  const payload = buildBackupPayload(snapshot, appVersion);
+  const envelope = await encryptBackupPayload(payload, password, (count) =>
+    Crypto.getRandomBytesAsync(count)
+  );
+  const fileName = `khazanix-backup-${fileDateStamp()}.encrypted.json`;
+  return writeAndShareTextFile(
+    fileName,
+    JSON.stringify(envelope, null, 2),
+    'application/json',
+    'Export Encrypted Khazanix Backup'
+  );
+}
+
+export type PickedBackup =
+  | { kind: 'encrypted'; envelope: EncryptedBackupEnvelope }
+  | { kind: 'plain'; payload: BackupPayload };
+
+/** Pick a backup file and classify it without importing anything yet. */
+export async function pickBackupFile(): Promise<PickedBackup | null> {
+  const result = await DocumentPicker.getDocumentAsync({
+    type: ['application/json', 'text/plain', '*/*'],
+    copyToCacheDirectory: true,
+    multiple: false,
+  });
+  if (result.canceled || !result.assets?.[0]) return null;
+  const asset = result.assets[0];
+  let rawText: string;
+  if (Platform.OS === 'web') {
+    rawText = asset.file ? await asset.file.text() : await (await fetch(asset.uri)).text();
+  } else {
+    rawText = await new File(asset.uri).text();
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    throw new Error('Selected file is not valid JSON. Nothing was imported.');
+  }
+  if (isEncryptedBackup(parsed)) {
+    return { kind: 'encrypted', envelope: parsed };
+  }
+  return { kind: 'plain', payload: validateBackupPayload(parsed) };
+}
+
+export async function decryptPickedBackup(
+  envelope: EncryptedBackupEnvelope,
+  password: string
+): Promise<BackupPayload> {
+  return decryptBackupEnvelope(envelope, password);
 }

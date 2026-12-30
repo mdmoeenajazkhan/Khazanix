@@ -70,6 +70,7 @@ const DEFAULT_PREFS: DevicePreferences = {
   theme_preference: 'system',
   category_rules: [],
   reminders_enabled: false,
+  last_backup_at: null,
 };
 
 type TxRow = Omit<Transaction, 'tags' | 'split_lines'> & { tags: string | null; split_lines: string | null };
