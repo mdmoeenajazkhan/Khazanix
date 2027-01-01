@@ -30,12 +30,15 @@ import {
 } from '../types/domain';
 import {
   addMemberError,
+  applyOwnershipTransfer,
   authorWriteError,
+  memberLifecycleError,
   migrateLegacyPreferences,
   migrateLegacySnapshot,
   nextMemberColor,
   ownerInvariantError,
   removeMemberError,
+  transferOwnershipError,
   updateMemberError,
 } from '../utils/members';
 import {
@@ -873,8 +876,8 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
     const ts = nowIsoUtc();
     await db.runAsync(
       `UPDATE household_members
-       SET is_deleted = 1, status = 'removed', updated_at = ? WHERE id = ?`,
-      [ts, input.id]
+       SET is_deleted = 1, status = 'removed', status_changed_at = ?, updated_at = ? WHERE id = ?`,
+      [ts, ts, input.id]
     );
     // Nobody can submit to a removed member (#36 pointer integrity).
     await db.runAsync(
@@ -896,6 +899,111 @@ export class SqliteKhazanixRepository implements KhazanixRepository {
       );
       if (owner) await this.updatePreferences({ active_member_id: owner.id });
     }
+  }
+
+
+  /** Shared #40 transition: status + soft-delete flag + approver cleanup. */
+  private async applyMemberStatus(
+    db: SQLite.SQLiteDatabase,
+    members: HouseholdMember[],
+    input: { id: MemberId; actorId: MemberId },
+    status: 'inactive' | 'active' | 'left',
+    action: 'member_deactivated' | 'member_reactivated' | 'member_left'
+  ): Promise<void> {
+    const member = members.find((m) => m.id === input.id);
+    if (!member) throw new Error('Member not found.');
+    const ts = nowIsoUtc();
+    await db.runAsync(
+      `UPDATE household_members
+       SET status = ?, is_deleted = ?, status_changed_at = ?, updated_at = ? WHERE id = ?`,
+      [status, status === 'left' ? 1 : 0, ts, ts, input.id]
+    );
+    if (status !== 'active') {
+      // Nobody submits to an inactive/left member (#36 pointer integrity).
+      await db.runAsync(
+        'UPDATE household_members SET submits_to_member_id = NULL, updated_at = ? WHERE submits_to_member_id = ?',
+        [ts, input.id]
+      );
+    }
+    await this.appendAudit(db, {
+      workspaceId: member.household_id, actorId: input.actorId,
+      action, targetType: 'member', targetId: member.id,
+    });
+    const prefs = await this.getPreferences();
+    if (status !== 'active' && prefs.active_member_id === input.id) {
+      const owner = members.find(
+        (m) => m.is_deleted === 0 && m.status === 'active' && m.role === 'owner' &&
+          m.household_id === member.household_id
+      );
+      if (owner) await this.updatePreferences({ active_member_id: owner.id });
+    }
+  }
+
+  async deactivateMember(input: { id: MemberId; actorId: MemberId }): Promise<void> {
+    const db = await this.getDb();
+    const members = await this.getMembers(db);
+    const actorRow = members.find((m) => m.id === input.actorId);
+    const archived = actorRow
+      ? archivedWorkspaceWriteError(await this.workspaceById(db, actorRow.household_id))
+      : null;
+    if (archived) throw new Error(archived);
+    const error = memberLifecycleError(members, input.actorId, input.id, 'deactivate');
+    if (error) throw new Error(error);
+    await this.applyMemberStatus(db, members, input, 'inactive', 'member_deactivated');
+  }
+
+  async reactivateMember(input: { id: MemberId; actorId: MemberId }): Promise<void> {
+    const db = await this.getDb();
+    const members = await this.getMembers(db);
+    const actorRow = members.find((m) => m.id === input.actorId);
+    const archived = actorRow
+      ? archivedWorkspaceWriteError(await this.workspaceById(db, actorRow.household_id))
+      : null;
+    if (archived) throw new Error(archived);
+    const error = memberLifecycleError(members, input.actorId, input.id, 'reactivate');
+    if (error) throw new Error(error);
+    await this.applyMemberStatus(db, members, input, 'active', 'member_reactivated');
+  }
+
+  async leaveWorkspace(input: { id: MemberId; actorId: MemberId }): Promise<void> {
+    const db = await this.getDb();
+    const members = await this.getMembers(db);
+    const target = members.find((m) => m.id === input.id);
+    const archived = target
+      ? archivedWorkspaceWriteError(await this.workspaceById(db, target.household_id))
+      : null;
+    if (archived) throw new Error(archived);
+    const error = memberLifecycleError(members, input.actorId, input.id, 'leave');
+    if (error) throw new Error(error);
+    await this.applyMemberStatus(db, members, input, 'left', 'member_left');
+  }
+
+  async transferOwnership(input: { newOwnerId: MemberId; actorId: MemberId }): Promise<void> {
+    const db = await this.getDb();
+    const members = await this.getMembers(db);
+    const actorRow = members.find((m) => m.id === input.actorId);
+    const archived = actorRow
+      ? archivedWorkspaceWriteError(await this.workspaceById(db, actorRow.household_id))
+      : null;
+    if (archived) throw new Error(archived);
+    const error = transferOwnershipError(members, input.actorId, input.newOwnerId);
+    if (error || !actorRow) throw new Error(error ?? 'Member not found.');
+    const ts = nowIsoUtc();
+    const next = applyOwnershipTransfer(members, input.actorId, input.newOwnerId, ts);
+    const invariant = ownerInvariantError(next, actorRow.household_id);
+    if (invariant) throw new Error(invariant);
+    await db.runAsync(
+      "UPDATE household_members SET role = 'owner', is_placeholder = 0, updated_at = ? WHERE id = ?",
+      [ts, input.newOwnerId]
+    );
+    await db.runAsync(
+      "UPDATE household_members SET role = 'admin', updated_at = ? WHERE id = ?",
+      [ts, input.actorId]
+    );
+    await this.appendAudit(db, {
+      workspaceId: actorRow.household_id, actorId: input.actorId,
+      action: 'ownership_transferred', targetType: 'member', targetId: input.newOwnerId,
+    });
   }
 
   async updateMemberName(memberId: MemberId, displayName: string, actorId: MemberId): Promise<void> {

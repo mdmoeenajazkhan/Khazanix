@@ -613,6 +613,75 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_audit_household_updated ON audit_log (household_id, updated_at);
     `,
   },
+  {
+    version: 10,
+    name: '010_member_lifecycle',
+    // #40: member lifecycle statuses active/inactive/left/removed +
+    // status_changed_at, and lifecycle audit actions. SQLite cannot
+    // widen a CHECK in place, so both tables are recreated with every
+    // row copied across (lossless; runs with foreign_keys OFF, see
+    // sqliteRepository migration runner). History/attribution rows in
+    // every other table are untouched.
+    sql: `
+      CREATE TABLE household_members_v10 (
+        id TEXT PRIMARY KEY NOT NULL,
+        household_id TEXT NOT NULL,
+        created_by TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
+        updated_at TEXT NOT NULL,
+        is_deleted INTEGER NOT NULL DEFAULT 0 CHECK (is_deleted IN (0, 1)),
+        visibility TEXT NOT NULL DEFAULT 'shared' CHECK (visibility IN ('shared', 'private')),
+        display_name TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('owner', 'admin', 'member', 'viewer')),
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive', 'left', 'removed')),
+        status_changed_at TEXT,
+        color TEXT NOT NULL DEFAULT '#96600F',
+        joined_at TEXT NOT NULL,
+        auth_user_id TEXT,
+        member_label TEXT NOT NULL DEFAULT '',
+        is_placeholder INTEGER NOT NULL DEFAULT 1 CHECK (is_placeholder IN (0, 1)),
+        person_id TEXT,
+        submits_to_member_id TEXT,
+        FOREIGN KEY (household_id) REFERENCES households(id) ON DELETE CASCADE
+      );
+      INSERT INTO household_members_v10 (
+        id, household_id, created_by, updated_at, is_deleted, visibility,
+        display_name, role, status, status_changed_at, color, joined_at,
+        auth_user_id, member_label, is_placeholder, person_id, submits_to_member_id
+      ) SELECT
+        id, household_id, created_by, updated_at, is_deleted, visibility,
+        display_name, role, status, NULL, color, joined_at,
+        auth_user_id, member_label, is_placeholder, person_id, submits_to_member_id
+      FROM household_members;
+      DROP TABLE household_members;
+      ALTER TABLE household_members_v10 RENAME TO household_members;
+      CREATE INDEX IF NOT EXISTS idx_members_household_status ON household_members (household_id, status);
+      CREATE INDEX IF NOT EXISTS idx_members_person ON household_members (person_id);
+
+      CREATE TABLE audit_log_v10 (
+        id TEXT PRIMARY KEY NOT NULL,
+        household_id TEXT NOT NULL,
+        created_by TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001',
+        updated_at TEXT NOT NULL,
+        is_deleted INTEGER NOT NULL DEFAULT 0 CHECK (is_deleted IN (0, 1)),
+        visibility TEXT NOT NULL DEFAULT 'shared' CHECK (visibility IN ('shared', 'private')),
+        action TEXT NOT NULL CHECK (action IN (
+          'member_added', 'member_role_changed', 'member_removed',
+          'member_deactivated', 'member_reactivated', 'member_left',
+          'ownership_transferred', 'member_approver_changed',
+          'workspace_created', 'workspace_archived', 'workspace_restored',
+          'backup_exported', 'backup_imported'
+        )),
+        target_type TEXT NOT NULL CHECK (target_type IN ('member', 'workspace', 'backup')),
+        target_id TEXT,
+        detail TEXT,
+        FOREIGN KEY (household_id) REFERENCES households(id) ON DELETE CASCADE
+      );
+      INSERT INTO audit_log_v10 SELECT * FROM audit_log;
+      DROP TABLE audit_log;
+      ALTER TABLE audit_log_v10 RENAME TO audit_log;
+      CREATE INDEX IF NOT EXISTS idx_audit_household_updated ON audit_log (household_id, updated_at);
+    `,
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

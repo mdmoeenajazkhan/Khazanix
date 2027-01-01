@@ -272,7 +272,7 @@ filtering); offline edits queue and merge by LWW on reconnect.
   name, inviter, role, what they'll see — shared only, never others'
   private) → Accept/Decline → sync pulls the household. Pending invites
   list with revoke; expiry default 7 days (D-3).
-- **Removal/leave:** owner/admin removes a member (RLS cuts access
+- **Removal/leave:** local lifecycle shipped in Unreleased (#40: inactive/leave/remove/bring-back/ownership transfer, retention copy, audit events, schema/backup v10); with sync, owner/admin removes a member (RLS cuts access
   immediately; their private rows stay server-side inaccessible, shared
   rows remain attributed); a member can leave; the owner must transfer
   before leaving. A removed member's device keeps its stale local copy —

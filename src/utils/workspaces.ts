@@ -487,7 +487,7 @@ export function prepareBackupImportTables(input: {
               : line.category_id,
         }));
       }
-      if (table === 'household_members' && next.role === 'owner' && next.is_deleted === 0) {
+      if (table === 'household_members' && next.role === 'owner' && next.is_deleted === 0 && next.status === 'active') {
         if (targetHasOwner || importedOwnerKept) {
           next.role = 'admin';
           next.is_placeholder = next.is_placeholder === 1 ? 1 : 0;
@@ -495,6 +495,10 @@ export function prepareBackupImportTables(input: {
           importedOwnerKept = true;
           next.is_placeholder = 0;
         }
+      }
+      if (table === 'household_members' && next.role === 'owner' && next.status !== 'active') {
+        // #40: only an active member can be owner; lifecycle history kept.
+        next.role = 'admin';
       }
       return next;
     });

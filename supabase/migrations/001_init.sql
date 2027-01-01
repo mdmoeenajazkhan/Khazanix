@@ -43,7 +43,8 @@ create table if not exists public.household_members (
   -- auth_user_id is null until claimed on invite accept, #37).
   is_placeholder smallint not null default 1 check (is_placeholder in (0, 1)),
   role text not null check (role in ('owner', 'admin', 'member', 'viewer')) default 'member',
-  status text not null default 'active' check (status in ('active', 'removed')),
+  status text not null default 'active' check (status in ('active', 'inactive', 'left', 'removed')),
+  status_changed_at timestamptz,
   color text not null default '#0F766E',
   joined_at timestamptz not null default now(),
   auth_user_id uuid references auth.users(id) on delete set null,
@@ -279,6 +280,8 @@ create table if not exists public.audit_log (
   visibility text not null default 'shared' check (visibility in ('shared', 'private')),
   action text not null check (action in (
     'member_added', 'member_role_changed', 'member_removed',
+    'member_deactivated', 'member_reactivated', 'member_left',
+    'ownership_transferred',
     'member_approver_changed', 'workspace_created',
     'workspace_archived', 'workspace_restored',
     'backup_exported', 'backup_imported'
