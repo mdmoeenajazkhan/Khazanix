@@ -11,6 +11,13 @@ updates:
       # supports ESLint 10.
       - dependency-name: eslint
         versions: [">=10"]
+      # typescript-eslint (via eslint-config-expo SDK 58, latest 58.0.4 /
+      # @typescript-eslint 8.79.0) peers typescript <6.1.0; TS 7 crashes
+      # lint in ts-api-utils (Dependabot #9, diagnosed 2026-12-31:
+      # typecheck/test/build pass on 7.1.2, lint exit 2). Revisit when
+      # eslint-config-expo ships typescript-eslint with TS 7 support.
+      - dependency-name: typescript
+        versions: [">=7"]
       # Expo-managed: these must stay aligned with the Expo SDK.
       # Dependabot #7 bumped them past SDK 58 expectations and broke
       # expo-doctor. Update them only via `npx expo install --fix`
