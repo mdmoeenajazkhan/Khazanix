@@ -48,6 +48,7 @@ import { syncRenewalReminders } from '../services/reminderService';
 import { activeRecords } from '../utils/finance';
 import {
   activeMembers,
+  allMembers,
   canManageMembers,
   canWrite,
   memberColorForId,
@@ -119,8 +120,10 @@ interface AppDataContextValue {
   renameWorkspace: (id: string, name: string) => Promise<void>;
   archiveWorkspace: (id: string) => Promise<void>;
   restoreWorkspace: (id: string) => Promise<void>;
-  /** Active members only (removed members keep attribution, no scope). */
+  /** Active members only — pickers/scope (#40: inactive/left/removed excluded). */
   members: HouseholdMember[];
+  /** Every membership incl. inactive/left/removed, for Settings (#40). */
+  allMembers: HouseholdMember[];
   /** Member holding this device (prefs.active_member_id, owner fallback). */
   activeMember: HouseholdMember | null;
   /** Viewer active member is read-only (local gating, not security). */
@@ -177,6 +180,10 @@ interface AppDataContextValue {
     }
   ) => Promise<void>;
   removeMember: (id: MemberId) => Promise<void>;
+  deactivateMember: (id: MemberId) => Promise<void>;
+  reactivateMember: (id: MemberId) => Promise<void>;
+  leaveWorkspace: (id: MemberId) => Promise<void>;
+  transferOwnership: (newOwnerId: MemberId) => Promise<void>;
   updateMemberName: (memberId: MemberId, displayName: string) => Promise<void>;
   updatePreferences: (patch: Partial<DevicePreferences>) => Promise<void>;
   createAccount: (input: CreateAccountInput) => Promise<Account>;
@@ -290,6 +297,10 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
   // applied at every surface via filterByScope(scope) — never render these raw.
   const members = useMemo(
     () => activeMembers(snapshot.household_members),
+    [snapshot.household_members]
+  );
+  const allMembersList = useMemo(
+    () => allMembers(snapshot.household_members),
     [snapshot.household_members]
   );
 
@@ -466,6 +477,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         await refresh();
       },
       members,
+      allMembers: allMembersList,
       activeMember,
       // Archived workspace = read-only for everyone; viewer = read-only.
       canWriteActive: canWrite(activeMember?.role) && !isArchivedWorkspace(household),
@@ -535,6 +547,34 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       removeMember: async (id) => {
         await repository.removeMember({
           id,
+          actorId: activeMember?.id ?? prefs.active_member_id,
+        });
+        await refresh();
+      },
+      deactivateMember: async (id) => {
+        await repository.deactivateMember({
+          id,
+          actorId: activeMember?.id ?? prefs.active_member_id,
+        });
+        await refresh();
+      },
+      reactivateMember: async (id) => {
+        await repository.reactivateMember({
+          id,
+          actorId: activeMember?.id ?? prefs.active_member_id,
+        });
+        await refresh();
+      },
+      leaveWorkspace: async (id) => {
+        await repository.leaveWorkspace({
+          id,
+          actorId: activeMember?.id ?? prefs.active_member_id,
+        });
+        await refresh();
+      },
+      transferOwnership: async (newOwnerId) => {
+        await repository.transferOwnership({
+          newOwnerId,
           actorId: activeMember?.id ?? prefs.active_member_id,
         });
         await refresh();
@@ -704,6 +744,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       activeWorkspaceId,
       household,
       members,
+      allMembersList,
       activeMember,
       accounts,
       categories,

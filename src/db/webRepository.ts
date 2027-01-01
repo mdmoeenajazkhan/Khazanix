@@ -24,12 +24,15 @@ import {
 } from '../types/domain';
 import {
   addMemberError,
+  applyOwnershipTransfer,
   authorWriteError,
+  memberLifecycleError,
   migrateLegacyPreferences,
   migrateLegacySnapshot,
   nextMemberColor,
   ownerInvariantError,
   removeMemberError,
+  transferOwnershipError,
   updateMemberError,
 } from '../utils/members';
 import { applyBudgetRestore, applyBudgetUpdate, budgetWriteError } from '../utils/budgets';
@@ -638,6 +641,7 @@ export class WebKhazanixRepository implements KhazanixRepository {
     member.is_deleted = 1;
     member.status = 'removed';
     member.updated_at = nowIsoUtc();
+    member.status_changed_at = member.updated_at;
     // Nobody can submit to a removed member (#36 pointer integrity).
     for (const other of snap.household_members) {
       if (other.submits_to_member_id === member.id) {
@@ -659,6 +663,94 @@ export class WebKhazanixRepository implements KhazanixRepository {
       );
       if (owner) await this.updatePreferences({ active_member_id: owner.id });
     }
+  }
+
+
+  /** Shared #40 transition: status + soft-delete flag + approver cleanup. */
+  private async applyMemberStatus(
+    input: { id: MemberId; actorId: MemberId },
+    status: 'inactive' | 'active' | 'left',
+    action: 'member_deactivated' | 'member_reactivated' | 'member_left'
+  ): Promise<void> {
+    const snap = this.ensureSnapshot();
+    const member = snap.household_members.find((m) => m.id === input.id);
+    if (!member) throw new Error('Member not found.');
+    const ts = nowIsoUtc();
+    member.status = status;
+    member.is_deleted = status === 'left' ? 1 : 0;
+    member.status_changed_at = ts;
+    member.updated_at = ts;
+    if (status !== 'active') {
+      for (const other of snap.household_members) {
+        if (other.submits_to_member_id === member.id) {
+          other.submits_to_member_id = null;
+          other.updated_at = ts;
+        }
+      }
+    }
+    this.appendAudit({
+      workspaceId: member.household_id, actorId: input.actorId,
+      action, targetType: 'member', targetId: member.id,
+    });
+    this.persist();
+    const prefs = await this.getPreferences();
+    if (status !== 'active' && prefs.active_member_id === input.id) {
+      const owner = snap.household_members.find(
+        (m) => m.is_deleted === 0 && m.status === 'active' && m.role === 'owner' &&
+          m.household_id === member.household_id
+      );
+      if (owner) await this.updatePreferences({ active_member_id: owner.id });
+    }
+  }
+
+  async deactivateMember(input: { id: MemberId; actorId: MemberId }): Promise<void> {
+    const snap = this.ensureSnapshot();
+    const actorRow = snap.household_members.find((m) => m.id === input.actorId);
+    const archived = actorRow ? archivedWorkspaceWriteError(this.workspaceById(actorRow.household_id)) : null;
+    if (archived) throw new Error(archived);
+    const error = memberLifecycleError(snap.household_members, input.actorId, input.id, 'deactivate');
+    if (error) throw new Error(error);
+    await this.applyMemberStatus(input, 'inactive', 'member_deactivated');
+  }
+
+  async reactivateMember(input: { id: MemberId; actorId: MemberId }): Promise<void> {
+    const snap = this.ensureSnapshot();
+    const actorRow = snap.household_members.find((m) => m.id === input.actorId);
+    const archived = actorRow ? archivedWorkspaceWriteError(this.workspaceById(actorRow.household_id)) : null;
+    if (archived) throw new Error(archived);
+    const error = memberLifecycleError(snap.household_members, input.actorId, input.id, 'reactivate');
+    if (error) throw new Error(error);
+    await this.applyMemberStatus(input, 'active', 'member_reactivated');
+  }
+
+  async leaveWorkspace(input: { id: MemberId; actorId: MemberId }): Promise<void> {
+    const snap = this.ensureSnapshot();
+    const target = snap.household_members.find((m) => m.id === input.id);
+    const archived = target ? archivedWorkspaceWriteError(this.workspaceById(target.household_id)) : null;
+    if (archived) throw new Error(archived);
+    const error = memberLifecycleError(snap.household_members, input.actorId, input.id, 'leave');
+    if (error) throw new Error(error);
+    await this.applyMemberStatus(input, 'left', 'member_left');
+  }
+
+  async transferOwnership(input: { newOwnerId: MemberId; actorId: MemberId }): Promise<void> {
+    const snap = this.ensureSnapshot();
+    const actorRow = snap.household_members.find((m) => m.id === input.actorId);
+    const archived = actorRow ? archivedWorkspaceWriteError(this.workspaceById(actorRow.household_id)) : null;
+    if (archived) throw new Error(archived);
+    const error = transferOwnershipError(snap.household_members, input.actorId, input.newOwnerId);
+    if (error || !actorRow) throw new Error(error ?? 'Member not found.');
+    const next = applyOwnershipTransfer(
+      snap.household_members, input.actorId, input.newOwnerId, nowIsoUtc()
+    );
+    const invariant = ownerInvariantError(next, actorRow.household_id);
+    if (invariant) throw new Error(invariant);
+    snap.household_members = next;
+    this.appendAudit({
+      workspaceId: actorRow.household_id, actorId: input.actorId,
+      action: 'ownership_transferred', targetType: 'member', targetId: input.newOwnerId,
+    });
+    this.persist();
   }
 
   async updateMemberName(memberId: MemberId, displayName: string, actorId: MemberId): Promise<void> {

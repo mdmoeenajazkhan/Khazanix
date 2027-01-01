@@ -47,9 +47,18 @@ export function isPlaceholderMember(member: HouseholdMember): boolean {
 
 /** Plain household wording for a member's status (#34). */
 export function memberStatusText(member: HouseholdMember): string {
+  if (member.status === 'inactive') return 'Inactive';
+  if (member.status === 'left') return 'Left';
   if (member.status === 'removed' || member.is_deleted === 1) return 'Removed';
   return isPlaceholderMember(member) ? 'No login yet' : 'Uses this device';
 }
+
+/** Honest retention copy (#40): removal/leave never deletes history, and
+ *  a copy already on someone's own device cannot be wiped from here. */
+export const MEMBER_RETENTION_COPY =
+  'Entries they added stay in this workspace, still showing their name. ' +
+  'Their private entries stay hidden from everyone else. This does not ' +
+  'delete any records, and it cannot erase a copy already on their own device.';
 
 /**
  * One-line profile summary: role, optional label, status, joined date.
@@ -113,6 +122,27 @@ export function activeMembers(members: HouseholdMember[]): HouseholdMember[] {
   return members.filter((m) => m.is_deleted === 0 && m.status === 'active');
 }
 
+/**
+ * Members who may be picked for new entries, scopes and approvers (#40):
+ * active only. Inactive/left/removed members keep their history and
+ * attribution but are excluded from every picker and the scope toggle.
+ */
+export function pickerMembers(members: HouseholdMember[]): HouseholdMember[] {
+  return activeMembers(members);
+}
+
+/** Every membership incl. inactive/left/removed, for Settings (#40). */
+export function allMembers(members: HouseholdMember[]): HouseholdMember[] {
+  const rank = { active: 0, inactive: 1, left: 2, removed: 3 } as const;
+  return [...members].sort(
+    (a, b) =>
+      rank[a.status] - rank[b.status] ||
+      (a.role === 'owner' ? 0 : 1) - (b.role === 'owner' ? 0 : 1) ||
+      a.joined_at.localeCompare(b.joined_at) ||
+      a.display_name.localeCompare(b.display_name)
+  );
+}
+
 export function findOwner(members: HouseholdMember[]): HouseholdMember | undefined {
   return activeMembers(members).find((m) => m.role === 'owner');
 }
@@ -133,7 +163,7 @@ export function ownerInvariantError(
     : [...new Set(active.map((m) => m.household_id))];
   for (const id of workspaceIds) {
     const owners = active.filter((m) => m.household_id === id && m.role === 'owner');
-    if (owners.length === 0) return 'Each workspace must have an owner.';
+    if (owners.length === 0) return 'Each workspace must have an active owner. Transfer ownership first.';
     if (owners.length > 1) return 'A workspace can have only one owner.';
   }
   return null;
@@ -221,13 +251,88 @@ export function removeMemberError(
   if (!actor || !canManageMembers(actor.role)) {
     return 'Only the owner or an admin can remove members.';
   }
-  const target = activeMembers(members).find(
-    (m) => m.id === memberId && m.household_id === actor.household_id
+  const target = members.find(
+    (m) => m.id === memberId && m.household_id === actor.household_id &&
+      (m.status === 'active' || m.status === 'inactive') && m.is_deleted === 0
   );
   if (!target) return 'Member not found.';
-  if (target.role === 'owner') return 'The owner cannot be removed.';
+  if (target.role === 'owner') return 'The owner cannot be removed. Transfer ownership first.';
   if (activeMembers(membersOfWorkspace(members, actor.household_id)).length <= 1) return 'The last member cannot be removed.';
   return null;
+}
+
+export type MemberLifecycleAction = 'deactivate' | 'reactivate' | 'leave';
+
+/**
+ * Lifecycle transitions (#40). Deactivate/reactivate need manage_members
+ * (owner/admin); leave is self-only (any non-owner active/inactive
+ * member may leave; the owner must transfer ownership first). History
+ * and attribution are always retained — see MEMBER_RETENTION_COPY.
+ */
+export function memberLifecycleError(
+  members: HouseholdMember[],
+  actorId: MemberId,
+  memberId: MemberId,
+  action: MemberLifecycleAction
+): string | null {
+  const target = members.find((m) => m.id === memberId);
+  if (!target) return 'Member not found.';
+  if (action === 'leave') {
+    if (actorId !== memberId) return 'Only the member themself can leave. An owner or admin can remove them instead.';
+    if (target.role === 'owner') return 'Transfer ownership before leaving — a workspace must always have an owner.';
+    if (target.status !== 'active' && target.status !== 'inactive') return 'This member has already left.';
+    return null;
+  }
+  const actor = activeMembers(members).find((m) => m.id === actorId);
+  if (!actor || !canManageMembers(actor.role)) {
+    return 'Only the owner or an admin can change member status.';
+  }
+  if (target.household_id !== actor.household_id) return 'That member is not in this workspace.';
+  if (action === 'deactivate') {
+    if (target.role === 'owner') return 'The owner cannot be marked inactive. Transfer ownership first.';
+    if (target.status !== 'active') return 'Only an active member can be marked inactive.';
+    return null;
+  }
+  // reactivate: inactive, left or removed all come back as active.
+  if (target.status === 'active' && target.is_deleted === 0) return 'This member is already active.';
+  return null;
+}
+
+/**
+ * Ownership transfer (#40): only the current owner (transfer_ownership
+ * capability, #36), to an active member of the same workspace. The old
+ * owner becomes admin, so exactly one owner holds before and after.
+ */
+export function transferOwnershipError(
+  members: HouseholdMember[],
+  actorId: MemberId,
+  newOwnerId: MemberId
+): string | null {
+  const actor = activeMembers(members).find((m) => m.id === actorId);
+  if (!actor || actor.role !== 'owner') return 'Only the owner can transfer ownership.';
+  if (newOwnerId === actorId) return 'You are already the owner.';
+  const target = activeMembers(members).find((m) => m.id === newOwnerId);
+  if (!target) return 'Choose an active member to become the owner.';
+  if (target.household_id !== actor.household_id) return 'The new owner must be in this workspace.';
+  return null;
+}
+
+/** Pure transfer: new owner promoted (never placeholder), old owner admin. */
+export function applyOwnershipTransfer(
+  members: HouseholdMember[],
+  actorId: MemberId,
+  newOwnerId: MemberId,
+  at: string
+): HouseholdMember[] {
+  return members.map((m) => {
+    if (m.id === newOwnerId) {
+      return { ...m, role: 'owner' as MemberRole, is_placeholder: 0 as const, updated_at: at };
+    }
+    if (m.id === actorId) {
+      return { ...m, role: 'admin' as MemberRole, updated_at: at };
+    }
+    return m;
+  });
 }
 
 /** Repository write guard: the author must be an active, non-viewer member. */
@@ -262,7 +367,23 @@ export function normalizeMemberRow(row: HouseholdMember): HouseholdMember {
   return {
     ...(rest as unknown as HouseholdMember),
     role: legacyRole(row.role),
-    status: row.status === 'removed' || removed ? 'removed' : 'active',
+    status:
+      row.status === 'inactive'
+        ? 'inactive'
+        : row.status === 'left'
+          ? 'left'
+          : row.status === 'removed' || removed
+            ? 'removed'
+            : 'active',
+    status_changed_at:
+      typeof raw.status_changed_at === 'string' ? raw.status_changed_at : null,
+    // #40: left/removed memberships are soft-deleted; active/inactive are not.
+    is_deleted:
+      row.status === 'active' || row.status === 'inactive'
+        ? 0
+        : row.status === 'left' || row.status === 'removed' || removed
+          ? 1
+          : 0,
     color:
       typeof row.color === 'string' && row.color ? row.color : memberColorForId(row.id),
     joined_at:

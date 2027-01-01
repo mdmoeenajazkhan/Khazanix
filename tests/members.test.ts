@@ -191,7 +191,7 @@ describe('M1 roles (D-2)', () => {
 
   it('exactly-one-owner invariant', () => {
     assert.equal(ownerInvariantError(household), null);
-    assert.match(ownerInvariantError([plain, viewer]) ?? '', /must have an owner/);
+    assert.match(ownerInvariantError([plain, viewer]) ?? '', /must have an active owner/);
     assert.match(
       ownerInvariantError([owner, member({ id: 'm-2', role: 'owner' })]) ?? '',
       /only one owner/
@@ -199,7 +199,7 @@ describe('M1 roles (D-2)', () => {
     // Removed owner does not count.
     assert.match(
       ownerInvariantError([{ ...owner, is_deleted: 1, status: 'removed' }, plain]) ?? '',
-      /must have an owner/
+      /must have an active owner/
     );
   });
 
@@ -254,15 +254,15 @@ describe('M1 backup compatibility', () => {
       tables: legacySnapshot(),
     };
     const validated = validateBackupPayload(JSON.parse(JSON.stringify(v1)));
-    assert.equal(validated.schema_version, 9);
+    assert.equal(validated.schema_version, 10);
     assert.equal(validated.tables.transactions[1].created_by, BASE_IDS.memberSecond);
     assert.equal(validated.tables.household_members[1].role, 'member');
   });
 
   it('rejects a future schema_version', () => {
     assert.throws(
-      () => validateBackupPayload({ schema_version: 10, tables: legacySnapshot() }),
-      /Unsupported backup schema_version 10/
+      () => validateBackupPayload({ schema_version: 11, tables: legacySnapshot() }),
+      /Unsupported backup schema_version 11/
     );
   });
 

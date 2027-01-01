@@ -1,8 +1,8 @@
 # Database Schema — Khazanix
 
 This document is the source of truth for parity between:
-- **Local SQLite:** [`src/db/schema.ts`](../src/db/schema.ts) (`expo-sqlite`, version `9` — #36 capabilities/audit/approver; v8 #35 workspaces (ADR-003); v7 #34 member profiles; v6 #22 goals/wealth/snapshots; v5 #20 tags/splits/recurring templates; v4 #18 category budgets; v3 was #19 reminder opt-out + vault expiry, v2 M1 N-member local model, v1 the fixed `me`/`spouse` schema)
-- **Cloud PostgreSQL + RLS Draft:** [`supabase/migrations/001_init.sql`](../supabase/migrations/001_init.sql) + [`002_member_profiles.sql`](../supabase/migrations/002_member_profiles.sql) + [`003_workspaces.sql`](../supabase/migrations/003_workspaces.sql) + [`004_capabilities_audit_approver.sql`](../supabase/migrations/004_capabilities_audit_approver.sql) (draft only, not applied; member-UUID `created_by`, RLS by membership in the row's workspace)
+- **Local SQLite:** [`src/db/schema.ts`](../src/db/schema.ts) (`expo-sqlite`, version `10` — #40 member lifecycle; v9 #36 capabilities/audit/approver; v8 #35 workspaces (ADR-003); v7 #34 member profiles; v6 #22 goals/wealth/snapshots; v5 #20 tags/splits/recurring templates; v4 #18 category budgets; v3 was #19 reminder opt-out + vault expiry, v2 M1 N-member local model, v1 the fixed `me`/`spouse` schema)
+- **Cloud PostgreSQL + RLS Draft:** [`supabase/migrations/001_init.sql`](../supabase/migrations/001_init.sql) + [`002_member_profiles.sql`](../supabase/migrations/002_member_profiles.sql) + [`003_workspaces.sql`](../supabase/migrations/003_workspaces.sql) + [`004_capabilities_audit_approver.sql`](../supabase/migrations/004_capabilities_audit_approver.sql) + [`005_member_lifecycle.sql`](../supabase/migrations/005_member_lifecycle.sql) (draft only, not applied; member-UUID `created_by`, RLS by membership in the row's workspace)
 
 ## Shared Sync Metadata Columns (Required on Every Table)
 | Column | SQLite Type | Postgres Type | Constraints / Default |
@@ -43,13 +43,22 @@ another workspace or to an archived workspace.
 One row per **membership** in one workspace (M1 N-member local model,
 ADR-002; #35/ADR-003). Identity is the row `id` (UUID); every record's
 `created_by` references it. Exactly one active `owner` **per workspace**;
-the same person can be owner in Home and viewer in Parents. Removed members are soft-deleted
-(`is_deleted = 1`, `status = 'removed'`) and their entries stay attributed.
+the same person can be owner in Home and viewer in Parents. Lifecycle (#40): `active` → `inactive` (owner/admin; history kept,
+excluded from pickers/scope/approver/authoring, reactivatable) →
+`left` (self) / `removed` (owner/admin, incl. inactive), soft-deleted
+(`is_deleted = 1`) with entries staying attributed and private entries
+hidden from everyone else; any of inactive/left/removed can be brought
+back. Ownership transfer is owner-only to an active same-workspace
+member, old owner becomes admin; the owner cannot leave, be removed or
+be marked inactive before transferring. Retention: records are never
+deleted by lifecycle changes, and a copy already on a person's own
+device cannot be wiped remotely.
 - `display_name` (`TEXT`, NOT NULL — name only; relationship is never assumed, #34)
 - `member_label` (`TEXT`, NOT NULL DEFAULT `''`, schema v7/#34 — optional free-text label such as Amma/Flatmate/Accounts; **display only: no scope, permission, aggregate or RLS logic may read it**)
 - `is_placeholder` (`INTEGER`/`smallint`, NOT NULL DEFAULT `1`, `CHECK IN (0, 1)`, schema v7/#34 — 1 = person in the ledger with no login/device yet, `auth_user_id` NULL until claimed on invite accept #37; owner is always 0; entries/budgets/goals may be attributed to a placeholder, viewer read-only unchanged)
 - `role` (`TEXT`, NOT NULL, `CHECK IN ('owner', 'admin', 'member', 'viewer')`, decision D-2)
-- `status` (`TEXT`, NOT NULL, `CHECK IN ('active', 'removed')`)
+- `status` (`TEXT`, NOT NULL, `CHECK IN ('active', 'inactive', 'left', 'removed')`, schema v10/#40)
+- `status_changed_at` (`TEXT`/`timestamptz`, nullable, schema v10/#40 — when lifecycle status last changed; NULL on pre-v10 rows)
 - `color` (`TEXT`, NOT NULL, avatar palette hex)
 - `joined_at` (`TEXT`, NOT NULL, ISO UTC)
 - `person_id` (`TEXT`/`uuid`, schema v8/#35 — person identity across workspaces; memberships of the same person share it, placeholder people get their own; existing members migrate to `person_id = id`)
@@ -60,7 +69,7 @@ Migration v2 rebuilds all 7 tables dropping the v1 `('me', 'spouse')` CHECKs,
 rewrites `created_by` `me` → owner member id / `spouse` → second member id,
 and maps role `partner` → `member` (D-4: the former fixed spouse is a normal
 member). Web `localStorage` snapshots and v1 JSON backups migrate the same
-way (`src/utils/members.ts`); backup `schema_version` is now `9` (#36), v1–v8 imports
+way (`src/utils/members.ts`); backup `schema_version` is now `10` (#40), v1–v9 imports
 still accepted (older backups import with no budgets/templates/goals/wealth, no
 tags/splits, an empty `member_label`, an empty audit log and no approver;
 placeholder defaults to owner/auth-linked = 0, anyone else = 1). Backup export defaults to **all workspaces** with a
@@ -203,9 +212,10 @@ an as-of date — no live prices, no broker/bank login.
   `liabilities_total`, `net_worth`, `breakdown` (JSON
   account/card/manual split), `is_sample`. History/delta is per scope.
 
-### 12. `audit_log` (#36, schema v9)
+### 12. `audit_log` (#36, schema v9; lifecycle actions v10/#40)
 Append-only activity log per workspace: member added / role changed /
-removed / approver changed, workspace created / archived / restored,
+removed / deactivated / reactivated / left / ownership transferred /
+approver changed, workspace created / archived / restored,
 backup exported / imported. Full sync metadata (`created_by` = the
 actor). Owner/admin of that workspace can read it in Settings → Activity
 log; there is **no update or delete path** in the UI or repository API,
@@ -214,7 +224,7 @@ or removed, tombstones ignored), and the Supabase draft has no
 update/delete RLS policies. Privacy: a row records actor, event kind,
 target member/workspace id and a short `detail` (role names, export
 scope) — never entry titles, amounts, notes or account details.
-- `action` (`CHECK IN ('member_added', 'member_role_changed', 'member_removed', 'member_approver_changed', 'workspace_created', 'workspace_archived', 'workspace_restored', 'backup_exported', 'backup_imported')`)
+- `action` (`CHECK IN ('member_added', 'member_role_changed', 'member_removed', 'member_deactivated', 'member_reactivated', 'member_left', 'ownership_transferred', 'member_approver_changed', 'workspace_created', 'workspace_archived', 'workspace_restored', 'backup_exported', 'backup_imported')`)
 - `target_type` (`CHECK IN ('member', 'workspace', 'backup')`), `target_id` (nullable), `detail` (nullable, short)
 
 ## Capability matrix (#36)

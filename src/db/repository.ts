@@ -270,6 +270,14 @@ export interface KhazanixRepository {
     submits_to_member_id?: MemberId | null;
   }): Promise<HouseholdMember>;
   removeMember(input: { id: MemberId; actorId: MemberId }): Promise<void>;
+  /** #40 lifecycle: inactive keeps history, excluded from pickers/scopes. */
+  deactivateMember(input: { id: MemberId; actorId: MemberId }): Promise<void>;
+  /** #40: inactive/left/removed member returns to active. */
+  reactivateMember(input: { id: MemberId; actorId: MemberId }): Promise<void>;
+  /** #40: self-only leave; owner must transfer ownership first. */
+  leaveWorkspace(input: { id: MemberId; actorId: MemberId }): Promise<void>;
+  /** #40: owner-only; old owner becomes admin, exactly one owner. */
+  transferOwnership(input: { newOwnerId: MemberId; actorId: MemberId }): Promise<void>;
   updateMemberName(memberId: MemberId, displayName: string, actorId: MemberId): Promise<void>;
 
   createAccount(input: CreateAccountInput): Promise<Account>;

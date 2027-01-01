@@ -19,7 +19,7 @@ import {
 } from './workspaces';
 
 /** v9 = #36 capabilities/audit/approver. v1–v8 backups still import (empty audit log, no approver). */
-export const BACKUP_SCHEMA_VERSION = 9;
+export const BACKUP_SCHEMA_VERSION = 10;
 
 export function nowIsoUtc(): string {
   return new Date().toISOString();

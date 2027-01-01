@@ -43,7 +43,7 @@ import {
 } from '../services/reminderService';
 import { getSupabaseSyncReadiness } from '../services/supabaseConfig';
 import { CURRENCY_OPTIONS, type Household, type HouseholdMember, type ThemePreference } from '../types/domain';
-import { memberProfileSummary, roleLabel } from '../utils/members';
+import { MEMBER_RETENTION_COPY, memberProfileSummary, roleLabel } from '../utils/members';
 import { auditEntryText } from '../utils/audit';
 import { CAPABILITY_REASONS } from '../utils/capabilities';
 import { workspaceTypeLabel } from '../utils/workspaces';
@@ -53,6 +53,7 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
   const {
     household,
     members,
+    allMembers,
     activeMember,
     canWriteActive,
     canManageMembersActive,
@@ -76,6 +77,10 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
     currencyCode,
     updateHousehold,
     removeMember,
+    deactivateMember,
+    reactivateMember,
+    leaveWorkspace,
+    transferOwnership,
     updatePreferences,
     loadSampleData,
     clearSampleData,
@@ -131,20 +136,32 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
     }
   };
 
-  const handleRemoveMember = (member: HouseholdMember) => {
-    confirmAction(
-      `Remove ${member.display_name}?`,
-      'They will no longer appear as a member or a view on this device. Entries they added stay, still showing their name. This does not delete any records.',
-      'Remove member',
-      () => {
-        void removeMember(member.id)
-          .then(() => showToast({ message: `${member.display_name} removed from this device.` }))
-          .catch((err: unknown) =>
-            showMessage('Remove failed', err instanceof Error ? err.message : 'Unable to remove member.')
-          );
-      }
-    );
+  const lifecycle = (
+    _member: HouseholdMember,
+    title: string,
+    body: string,
+    confirmLabel: string,
+    run: () => Promise<void>,
+    done: string
+  ) => {
+    confirmAction(title, body, confirmLabel, () => {
+      void run()
+        .then(() => showToast({ message: done }))
+        .catch((err: unknown) =>
+          showMessage('Could not do that', err instanceof Error ? err.message : 'Please try again.')
+        );
+    });
   };
+
+  const handleRemoveMember = (member: HouseholdMember) =>
+    lifecycle(
+      member,
+      `Remove ${member.display_name}?`,
+      `They will no longer appear as a member or a view here. ${MEMBER_RETENTION_COPY}`,
+      'Remove member',
+      () => removeMember(member.id),
+      `${member.display_name} removed. Their entries stay, with their name.`
+    );
 
   const handleToggleReminders = async (next: boolean) => {
     if (!next) {
@@ -527,7 +544,7 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
         subtitle={`People in ${household?.name ?? 'this workspace'} on this device`}
       />
       <Card style={styles.card}>
-        {members.map((member) => {
+        {allMembers.map((member) => {
           const isActive = activeMember?.id === member.id;
           return (
             <View key={member.id} style={styles.memberBlock}>
@@ -552,7 +569,7 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
                 }
               />
               <View style={styles.memberActions}>
-                {!isActive ? (
+                {!isActive && member.status === 'active' ? (
                   <Button
                     label="Use as active"
                     variant="ghost"
@@ -563,7 +580,7 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
                     }}
                   />
                 ) : null}
-                {canManageMembersActive ? (
+                {canManageMembersActive && member.status === 'active' ? (
                   <Button
                     label="Edit"
                     variant="ghost"
@@ -571,7 +588,76 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
                     onPress={() => setMemberForm({ member })}
                   />
                 ) : null}
-                {canManageMembersActive && member.role !== 'owner' ? (
+                {canManageMembersActive && member.status === 'active' && member.role !== 'owner' ? (
+                  <Button
+                    label="Mark inactive"
+                    variant="ghost"
+                    accessibilityLabel={`Mark ${member.display_name} inactive`}
+                    onPress={() =>
+                      lifecycle(
+                        member,
+                        `Mark ${member.display_name} inactive?`,
+                        'They stay in the history with their entries, but will not appear for new entries or views. You can bring them back any time.',
+                        'Mark inactive',
+                        () => deactivateMember(member.id),
+                        `${member.display_name} is now inactive.`
+                      )
+                    }
+                  />
+                ) : null}
+                {canManageMembersActive && member.status !== 'active' ? (
+                  <Button
+                    label="Bring back"
+                    variant="ghost"
+                    accessibilityLabel={`Bring ${member.display_name} back as active`}
+                    onPress={() =>
+                      lifecycle(
+                        member,
+                        `Bring ${member.display_name} back?`,
+                        'They become an active member again, with the same role and history.',
+                        'Bring back',
+                        () => reactivateMember(member.id),
+                        `${member.display_name} is active again.`
+                      )
+                    }
+                  />
+                ) : null}
+                {activeMember?.role === 'owner' && member.status === 'active' && member.role !== 'owner' ? (
+                  <Button
+                    label="Make owner"
+                    variant="ghost"
+                    accessibilityLabel={`Transfer ownership to ${member.display_name}`}
+                    onPress={() =>
+                      lifecycle(
+                        member,
+                        `Make ${member.display_name} the owner?`,
+                        'They become the one owner of this workspace. You stay on as an admin. Only the owner can do this.',
+                        'Transfer ownership',
+                        () => transferOwnership(member.id),
+                        `${member.display_name} is now the owner. You are an admin.`
+                      )
+                    }
+                  />
+                ) : null}
+                {isActive && member.role !== 'owner' && member.status === 'active' ? (
+                  <Button
+                    label="Leave workspace"
+                    variant="ghost"
+                    accessibilityLabel="Leave this workspace"
+                    onPress={() =>
+                      lifecycle(
+                        member,
+                        `Leave ${household?.name ?? 'this workspace'}?`,
+                        `You will no longer appear as a member or a view here. ${MEMBER_RETENTION_COPY}`,
+                        'Leave workspace',
+                        () => leaveWorkspace(member.id),
+                        'You have left this workspace.'
+                      )
+                    }
+                  />
+                ) : null}
+                {canManageMembersActive && member.role !== 'owner' &&
+                (member.status === 'active' || member.status === 'inactive') ? (
                   <Button
                     label="Remove"
                     variant="ghost"
@@ -602,7 +688,12 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
           A label never changes what someone can see or do. People marked “No login yet”
           are in the ledger without their own login — entries, budgets and goals can be
           added for them on this device; inviting them to their own phone is not available
-          yet. Roles (owner, admin, member, viewer) control what can be changed here; they
+          yet. Inactive members keep their history but do not appear for new entries
+          or views, and can be brought back any time. Removing or leaving never deletes
+          records: shared entries stay with their name, private entries stay hidden, and
+          a copy already on their own device cannot be erased from here. The owner can
+          transfer ownership (staying on as admin) before leaving. Roles (owner, admin,
+          member, viewer) control what can be changed here; they
           are not account security, since anyone who can unlock the app can switch the
           active member.
         </Text>
@@ -844,7 +935,7 @@ export function SettingsScreen({ onBack }: { onBack?: () => void }) {
             : 'Family sync is not set up yet. Your records stay on this device.'}
         </Text>
         <Text style={styles.advancedLine}>App version: 0.2.0</Text>
-        <Text style={styles.advancedLine}>Database schema: v9 (workspaces, capabilities, audit log, member UUIDs, sync-ready)</Text>
+        <Text style={styles.advancedLine}>Database schema: v10 (member lifecycle, workspaces, capabilities, audit log, sync-ready)</Text>
         <Text style={styles.advancedLine}>
           Storage: {Platform.OS === 'web' ? 'browser storage (web preview)' : 'on-device database'}
         </Text>

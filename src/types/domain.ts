@@ -6,7 +6,8 @@
 export type MemberId = string;
 /** Roles (decision D-2). Exactly one active owner per household. */
 export type MemberRole = 'owner' | 'admin' | 'member' | 'viewer';
-export type MemberStatus = 'active' | 'removed';
+/** Lifecycle (#40): active -> inactive (reactivatable) -> left/removed (history retained). */
+export type MemberStatus = 'active' | 'inactive' | 'left' | 'removed';
 /** Device-only appearance choice (DESIGN.md §4.1); never synced. */
 export type ThemePreference = 'system' | 'light' | 'dark';
 export type Visibility = 'shared' | 'private';
@@ -86,6 +87,8 @@ export interface HouseholdMember extends SyncMetadata {
    */
   person_id: string;
   status: MemberStatus;
+  /** When status last changed (#40); null on pre-v10 rows until touched. */
+  status_changed_at?: string | null;
   /** Avatar colour from the member palette (src/utils/members.ts). */
   color: string;
   joined_at: string; // ISO UTC
@@ -105,6 +108,10 @@ export type AuditAction =
   | 'member_added'
   | 'member_role_changed'
   | 'member_removed'
+  | 'member_deactivated'
+  | 'member_reactivated'
+  | 'member_left'
+  | 'ownership_transferred'
   | 'member_approver_changed'
   | 'workspace_created'
   | 'workspace_archived'

@@ -329,9 +329,9 @@ function snapshotWithAudit(): DatabaseSnapshot {
 
 describe('#36 backup v9 + older imports', () => {
   it('audit log and approver round-trip in a v9 backup', () => {
-    assert.equal(BACKUP_SCHEMA_VERSION, 9);
+    assert.equal(BACKUP_SCHEMA_VERSION, 10);
     const payload = buildBackupPayload(snapshotWithAudit(), '0.2.0', WS, 'all');
-    assert.equal(payload.schema_version, 9);
+    assert.equal(payload.schema_version, 10);
     const validated = validateBackupPayload(JSON.parse(JSON.stringify(payload)));
     assert.equal(validated.tables.audit_log.length, 1);
     assert.equal(validated.tables.audit_log[0].action, 'member_added');
@@ -350,7 +350,7 @@ describe('#36 backup v9 + older imports', () => {
     delete v8.tables.audit_log;
     for (const m of v8.tables.household_members) delete m.submits_to_member_id;
     const validated = validateBackupPayload(v8);
-    assert.equal(validated.schema_version, 9);
+    assert.equal(validated.schema_version, 10);
     assert.deepEqual(validated.tables.audit_log, []);
     for (const m of validated.tables.household_members) {
       assert.equal(m.submits_to_member_id, null);
@@ -404,7 +404,7 @@ describe('#36 schema v9 migration (node:sqlite)', () => {
     `);
     const v9 = MIGRATIONS.find((m) => m.version === 9)!;
     db.exec(v9.sql);
-    assert.equal(MIGRATIONS[MIGRATIONS.length - 1].version, 9);
+    assert.equal(MIGRATIONS[MIGRATIONS.length - 1].version, 10);
 
     const memberRow = db
       .prepare('SELECT display_name, submits_to_member_id FROM household_members WHERE id = ?')

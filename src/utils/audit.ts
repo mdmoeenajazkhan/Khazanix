@@ -52,6 +52,10 @@ export function normalizeAuditRow(row: AuditLogEntry): AuditLogEntry | null {
     'member_added',
     'member_role_changed',
     'member_removed',
+    'member_deactivated',
+    'member_reactivated',
+    'member_left',
+    'ownership_transferred',
     'member_approver_changed',
     'workspace_created',
     'workspace_archived',
@@ -124,6 +128,14 @@ export function auditEntryText(
       return `${actor} changed ${target}'s role${entry.detail ? ` (${entry.detail})` : ''}`;
     case 'member_removed':
       return `${actor} removed ${target}`;
+    case 'member_deactivated':
+      return `${actor} marked ${target} inactive`;
+    case 'member_reactivated':
+      return `${actor} brought ${target} back as active`;
+    case 'member_left':
+      return `${target} left this workspace`;
+    case 'ownership_transferred':
+      return `${actor} transferred ownership to ${target}`;
     case 'member_approver_changed':
       return entry.detail
         ? `${actor} set ${target} to submit to ${nameOf(entry.detail)}`
